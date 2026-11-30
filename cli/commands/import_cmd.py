@@ -6,6 +6,7 @@ into the active workspace profile.
 """
 
 import sys
+import stat
 import json
 import zipfile
 import shutil
@@ -88,7 +89,7 @@ def execute(args):
             # 4. Unpack files
             print("Unpacking files from archive...")
             
-            # Helper to validate relative path against Zip Slip
+            # Helper to validate relative path against Zip Slip & symlinks
             def _is_safe_path(base_dir: Path, rel_str: str) -> Path | None:
                 p = Path(rel_str)
                 if ".." in p.parts or p.is_absolute():
@@ -101,24 +102,40 @@ def execute(args):
                 except ValueError:
                     return None
 
+            def _is_symlink_info(info: zipfile.ZipInfo) -> bool:
+                return stat.S_ISLNK(info.external_attr >> 16)
+
             # config.toml
             if "config.toml" in zipf.namelist() and config_path:
-                with open(config_path, "wb") as f:
-                    f.write(zipf.read("config.toml"))
-                from infrastructure.config import secure_file_permissions
-                secure_file_permissions(config_path)
-                print("  ✓ Restored config.toml")
+                info = zipf.getinfo("config.toml")
+                if not _is_symlink_info(info):
+                    with open(config_path, "wb") as f:
+                        f.write(zipf.read("config.toml"))
+                    from infrastructure.config import secure_file_permissions
+                    secure_file_permissions(config_path)
+                    print("  ✓ Restored config.toml")
 
-            # workspace.db
-            if "workspace.db" in zipf.namelist() and db_path:
-                with open(db_path, "wb") as f:
-                    f.write(zipf.read("workspace.db"))
-                print("  ✓ Restored SQLite database")
+            # workspace.db (root or legacy workspace/workspace.db fallback)
+            if db_path:
+                db_entry = None
+                if "workspace.db" in zipf.namelist():
+                    db_entry = "workspace.db"
+                elif "workspace/workspace.db" in zipf.namelist():
+                    db_entry = "workspace/workspace.db"
+                if db_entry and not _is_symlink_info(zipf.getinfo(db_entry)):
+                    db_path.parent.mkdir(parents=True, exist_ok=True)
+                    with open(db_path, "wb") as f:
+                        f.write(zipf.read(db_entry))
+                    print("  ✓ Restored SQLite database")
 
             # Qdrant files
             qdrant_restored = 0
-            for name in zipf.namelist():
+            for info in zipf.infolist():
+                name = info.filename
                 if name.startswith("qdrant/") and not name.endswith("/"):
+                    if _is_symlink_info(info):
+                        print(f"  ⚠️ Warning: Skipping symlink archive entry '{name}'")
+                        continue
                     target_file = _is_safe_path(qdrant_path, name[7:])
                     if target_file is None:
                         print(f"  ⚠️ Warning: Skipping suspicious archive entry '{name}' (path traversal detected)")
@@ -132,8 +149,12 @@ def execute(args):
 
             # Neo4j files
             neo4j_restored = 0
-            for name in zipf.namelist():
+            for info in zipf.infolist():
+                name = info.filename
                 if name.startswith("neo4j/") and not name.endswith("/"):
+                    if _is_symlink_info(info):
+                        print(f"  ⚠️ Warning: Skipping symlink archive entry '{name}'")
+                        continue
                     target_file = _is_safe_path(neo4j_path, name[6:])
                     if target_file is None:
                         print(f"  ⚠️ Warning: Skipping suspicious archive entry '{name}' (path traversal detected)")
@@ -144,6 +165,28 @@ def execute(args):
                     neo4j_restored += 1
             if neo4j_restored > 0:
                 print(f"  ✓ Restored {neo4j_restored} Neo4j database files")
+
+            # Workspace custom files (workspace/*)
+            ws_restored = 0
+            for info in zipf.infolist():
+                name = info.filename
+                if name.startswith("workspace/") and not name.endswith("/"):
+                    rel_ws = name[len("workspace/"):]
+                    if rel_ws == "workspace.db":
+                        continue
+                    if _is_symlink_info(info):
+                        print(f"  ⚠️ Warning: Skipping symlink archive entry '{name}'")
+                        continue
+                    target_file = _is_safe_path(profile_path, rel_ws)
+                    if target_file is None:
+                        print(f"  ⚠️ Warning: Skipping suspicious archive entry '{name}' (path traversal detected)")
+                        continue
+                    target_file.parent.mkdir(parents=True, exist_ok=True)
+                    with open(target_file, "wb") as f:
+                        f.write(zipf.read(name))
+                    ws_restored += 1
+            if ws_restored > 0:
+                print(f"  ✓ Restored {ws_restored} workspace files")
 
             # 5. Restart Services
             print("\nStarting local services...")

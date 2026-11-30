@@ -21,8 +21,8 @@ services:
     container_name: memory-os-qdrant-test_exp_imp_p
     restart: unless-stopped
     ports:
-      - "6333:6333"
-      - "6334:6334"
+      - "9000:6333"
+      - "9001:6334"
     volumes:
       - "C:/Users/HP/Desktop/machine learning/Memory-os/tests/test_temp_workspace/workspaces/test_exp_imp_p/qdrant:/qdrant/storage"
     healthcheck:

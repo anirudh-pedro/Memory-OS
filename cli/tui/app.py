@@ -274,7 +274,6 @@ class ChatPanel(Container):
 
     async def stream_response(self, question: str, response_widget: Static) -> None:
         loop = asyncio.get_running_loop()
-        executor = ThreadPoolExecutor(max_workers=1)
 
         def get_generator():
             return orchestrate_chat_stream(
@@ -283,68 +282,69 @@ class ChatPanel(Container):
                 rag_stream_fn=run_hybrid_rag_stream
             )
 
-        try:
-            gen = await loop.run_in_executor(executor, get_generator)
-        except Exception as e:
-            response_widget.update(f"[bold red]● Error[/bold red]\n\n{e}")
-            self.enable_input()
-            return
-
-        answer_text = ""
-        sources = []
-        repos = []
-        mode = "conversational"
-        query_class = ""
-
-        sentinel = object()
-        while True:
+        with ThreadPoolExecutor(max_workers=1) as executor:
             try:
-                item = await loop.run_in_executor(executor, next, gen, sentinel)
-                if item is sentinel:
-                    break
+                gen = await loop.run_in_executor(executor, get_generator)
             except Exception as e:
                 response_widget.update(f"[bold red]● Error[/bold red]\n\n{e}")
-                break
+                self.enable_input()
+                return
 
-            item_type = item.get("type")
-            if item_type == "diagnostics":
-                diag = item.get("data", {})
-                query_class = diag.get("query_class", "")
-                mode = diag.get("mode", mode)
-            elif item_type == "token":
-                answer_text += item.get("content", "")
-                if mode == "rag" and query_class and query_class != "Unknown":
-                    header = f"[bold cyan]● Memory-OS[/bold cyan] [dim]({query_class})[/dim]"
-                else:
-                    header = "[bold cyan]● Memory-OS[/bold cyan]"
-                response_widget.update(f"{header}\n\n{answer_text}")
-                self.scroll_to_bottom()
-            elif item_type == "done":
-                sources = item.get("sources", [])
-                repos = item.get("repositories", [])
-                confidence = item.get("confidence", 0.0)
-                mode = item.get("mode", mode)
-                final_answer = item.get("answer", answer_text)
+            answer_text = ""
+            sources = []
+            repos = []
+            mode = "conversational"
+            query_class = ""
 
-                # Build final polished response with markdown formatting
-                final_md = final_answer
-                if mode == "rag" and (sources or repos):
-                    metadata = []
-                    if sources:
-                        metadata.append(f"**Sources**: {', '.join(sources)}")
-                    if repos:
-                        metadata.append(f"**Repositories**: {', '.join(repos)}")
-                    if confidence > 0.0:
-                        metadata.append(f"**Confidence**: {confidence:.1f}")
-                    final_md += "\n\n---\n" + "\n".join(metadata)
+            sentinel = object()
+            while True:
+                try:
+                    item = await loop.run_in_executor(executor, next, gen, sentinel)
+                    if item is sentinel:
+                        break
+                except Exception as e:
+                    response_widget.update(f"[bold red]● Error[/bold red]\n\n{e}")
+                    break
 
-                if mode == "rag" and query_class and query_class != "Unknown":
-                    title = f"### ● Memory-OS ({query_class})"
-                else:
-                    title = "### ● Memory-OS"
+                item_type = item.get("type")
+                if item_type == "diagnostics":
+                    diag = item.get("data", {})
+                    query_class = diag.get("query_class", "")
+                    mode = diag.get("mode", mode)
+                elif item_type == "token":
+                    answer_text += item.get("content", "")
+                    if mode == "rag" and query_class and query_class != "Unknown":
+                        header = f"[bold cyan]● Memory-OS[/bold cyan] [dim]({query_class})[/dim]"
+                    else:
+                        header = "[bold cyan]● Memory-OS[/bold cyan]"
+                    response_widget.update(f"{header}\n\n{answer_text}")
+                    self.scroll_to_bottom()
+                elif item_type == "done":
+                    sources = item.get("sources", [])
+                    repos = item.get("repositories", [])
+                    confidence = item.get("confidence", 0.0)
+                    mode = item.get("mode", mode)
+                    final_answer = item.get("answer", answer_text)
 
-                response_widget.update(RichMarkdown(f"{title}\n\n{final_md}"))
-                self.scroll_to_bottom()
+                    # Build final polished response with markdown formatting
+                    final_md = final_answer
+                    if mode == "rag" and (sources or repos):
+                        metadata = []
+                        if sources:
+                            metadata.append(f"**Sources**: {', '.join(sources)}")
+                        if repos:
+                            metadata.append(f"**Repositories**: {', '.join(repos)}")
+                        if confidence > 0.0:
+                            metadata.append(f"**Confidence**: {confidence:.1f}")
+                        final_md += "\n\n---\n" + "\n".join(metadata)
+
+                    if mode == "rag" and query_class and query_class != "Unknown":
+                        title = f"### ● Memory-OS ({query_class})"
+                    else:
+                        title = "### ● Memory-OS"
+
+                    response_widget.update(RichMarkdown(f"{title}\n\n{final_md}"))
+                    self.scroll_to_bottom()
 
         self.enable_input()
 
@@ -378,7 +378,6 @@ class DoctorPanel(Container):
         results_static = self.query_one("#doctor_results", Static)
         
         loop = asyncio.get_running_loop()
-        executor = ThreadPoolExecutor(max_workers=4)
 
         report = []
         
@@ -401,7 +400,8 @@ class DoctorPanel(Container):
                     res[name] = (False, f"Crash: {e}")
             return res
 
-        results = await loop.run_in_executor(executor, run_all)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            results = await loop.run_in_executor(executor, run_all)
 
         report.append("🔍 [bold cyan]System Diagnostics Report[/bold cyan]")
         report.append("=" * 45)
@@ -448,7 +448,6 @@ class SyncPanel(Container):
 
     async def execute_sync(self, rebuild: bool, btn_all: Button, btn_rebuild: Button, log_widget: Static) -> None:
         loop = asyncio.get_running_loop()
-        executor = ThreadPoolExecutor(max_workers=1)
 
         import sys
         from io import StringIO
@@ -461,8 +460,16 @@ class SyncPanel(Container):
             try:
                 # Import handlers
                 from connectors.registry import get_connector
-                from core.vector_store import run_reindexing
+                from core.vector_store import run_reindexing, close_qdrant_client
+                from storage.db import clear_all
                 from storage.graph import GraphStore
+
+                if rebuild:
+                    print("⚠️ Performing full rebuild reset (active workspace only)...")
+                    clear_all()
+                    close_qdrant_client()
+                    run_reindexing()
+                    GraphStore().clear_graph()
 
                 print("Step 1: Authenticating and connecting GitHub...")
                 github = get_connector("github")
@@ -503,7 +510,8 @@ class SyncPanel(Container):
                 sys.stdout = old_stdout
             return mystdout.getvalue()
 
-        output = await loop.run_in_executor(executor, run_sync_redirected)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            output = await loop.run_in_executor(executor, run_sync_redirected)
         log_widget.update(Panel(output, title="Sync Log Output", border_style="#1F2937"))
 
         btn_all.disabled = False
@@ -527,46 +535,45 @@ class GraphPanel(Container):
 
     async def fetch_graph_stats(self) -> None:
         loop = asyncio.get_running_loop()
-        executor = ThreadPoolExecutor(max_workers=1)
 
         def query_stats():
             conn = get_connection()
-            cursor = conn.cursor()
-            
-            # Nodes count in SQLite (fallback graph)
-            cursor.execute("SELECT COUNT(*) FROM graph_nodes")
-            sq_nodes = cursor.fetchone()[0]
-            cursor.execute("SELECT COUNT(*) FROM graph_relationships")
-            sq_rels = cursor.fetchone()[0]
-            
-            # Repo tech detection stats
-            cursor.execute("SELECT repo_name, language FROM repositories LIMIT 10")
-            repos = cursor.fetchall()
-            
-            conn.close()
-            return sq_nodes, sq_rels, repos
-
-        sq_nodes, sq_rels, repos = await loop.run_in_executor(executor, query_stats)
-
-        # Check Neo4j stats
-        neo_nodes, neo_rels = 0, 0
-        neo_ok, _ = check_neo4j()
-        if neo_ok:
-            def query_neo():
-                from neo4j import GraphDatabase
-                uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-                user = os.getenv("NEO4J_USER", "neo4j")
-                password = os.getenv("NEO4J_PASSWORD", "password")
-                driver = GraphDatabase.driver(uri, auth=(user, password))
-                with driver.session() as session:
-                    n_count = session.run("MATCH (n) RETURN count(n) AS c").single()["c"]
-                    r_count = session.run("MATCH ()-[r]->() RETURN count(r) AS c").single()["c"]
-                driver.close()
-                return n_count, r_count
             try:
-                neo_nodes, neo_rels = await loop.run_in_executor(executor, query_neo)
-            except Exception:
-                pass
+                cursor = conn.cursor()
+                cursor.execute("SELECT COUNT(*) FROM graph_nodes")
+                sq_nodes = cursor.fetchone()[0]
+                cursor.execute("SELECT COUNT(*) FROM graph_relationships")
+                sq_rels = cursor.fetchone()[0]
+                cursor.execute("SELECT repo_name, language FROM repositories LIMIT 10")
+                repos = cursor.fetchall()
+                return sq_nodes, sq_rels, repos
+            finally:
+                conn.close()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            sq_nodes, sq_rels, repos = await loop.run_in_executor(executor, query_stats)
+
+            # Check Neo4j stats
+            neo_nodes, neo_rels = 0, 0
+            neo_ok, _ = check_neo4j()
+            if neo_ok:
+                def query_neo():
+                    from neo4j import GraphDatabase
+                    uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+                    user = os.getenv("NEO4J_USER", "neo4j")
+                    password = os.getenv("NEO4J_PASSWORD", "password")
+                    driver = GraphDatabase.driver(uri, auth=(user, password))
+                    try:
+                        with driver.session() as session:
+                            n_count = session.run("MATCH (n) RETURN count(n) AS c").single()["c"]
+                            r_count = session.run("MATCH ()-[r]->() RETURN count(r) AS c").single()["c"]
+                        return n_count, r_count
+                    finally:
+                        driver.close()
+                try:
+                    neo_nodes, neo_rels = await loop.run_in_executor(executor, query_neo)
+                except Exception:
+                    pass
 
         stats_text = (
             f"[bold green]Connected Graph Storage Status[/bold green]\n\n"
@@ -617,13 +624,13 @@ class SearchPanel(Container):
 
     async def perform_vector_search(self, query: str, results_static: Static) -> None:
         loop = asyncio.get_running_loop()
-        executor = ThreadPoolExecutor(max_workers=1)
 
         def run_search():
             return run_semantic_search(query, limit=10)
 
         try:
-            results = await loop.run_in_executor(executor, run_search)
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                results = await loop.run_in_executor(executor, run_search)
         except Exception as e:
             results_static.update(f"Error executing vector search: {e}")
             return
@@ -666,9 +673,8 @@ class MonitorPanel(Container):
 
     async def fetch_monitor_stats(self) -> None:
         loop = asyncio.get_running_loop()
-        executor = ThreadPoolExecutor(max_workers=1)
-
-        metrics = await loop.run_in_executor(executor, parse_observability_metrics)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            metrics = await loop.run_in_executor(executor, parse_observability_metrics)
 
         def avg(lst):
             return sum(lst) / len(lst) if lst else 0.0
@@ -898,14 +904,6 @@ class MemoryOSTUIApp(App):
                 self.query_one("#chat_input").focus()
             except Exception:
                 pass
-
-
-def check_python() -> tuple[bool, str]:
-    """Check Python version (TUI internal wrapper)."""
-    import sys
-    version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    ok = sys.version_info >= (3, 12)
-    return ok, version
 
 
 if __name__ == "__main__":

@@ -56,15 +56,26 @@ def sync_gmail():
             if not resp or resp.error or not resp.data:
                 break
 
-            page_emails = resp.data.get("messages", [])
+            resp_data = resp.data
+            if isinstance(resp_data, dict) and isinstance(resp_data.get("response_data"), dict):
+                inner_data = resp_data["response_data"]
+            else:
+                inner_data = resp_data if isinstance(resp_data, dict) else {}
+
+            page_emails = resp_data.get("messages") if isinstance(resp_data, dict) else None
             if not page_emails:
-                page_emails = resp.data.get("response_data", {}).get("messages", [])
+                page_emails = inner_data.get("messages", [])
 
             if not page_emails:
                 break
 
             emails.extend(page_emails)
-            page_token = resp.data.get("nextPageToken")
+            page_token = (
+                (resp_data.get("nextPageToken") if isinstance(resp_data, dict) else None)
+                or (resp_data.get("next_page_token") if isinstance(resp_data, dict) else None)
+                or inner_data.get("nextPageToken")
+                or inner_data.get("next_page_token")
+            )
             if not page_token:
                 break
 

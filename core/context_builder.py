@@ -72,13 +72,95 @@ class ContextBuilder:
         overlap2 = len(intersection) / len(words2)
         return overlap1 > 0.75 or overlap2 > 0.75
 
+    @classmethod
+    def is_candidate_relevant(
+        cls,
+        cand: dict,
+        query_terms: list,
+        graph_results: list = None,
+        query_class: str = "",
+        repo_filter = None
+    ) -> bool:
+        """Evaluate if candidate chunk is semantically relevant evidence for the query, filtering out vector noise."""
+        cand_type = cand.get("type")
+        cand_repo = (cand.get("repo_name") or "").lower()
+
+        # Strict Repo Filter Check
+        if repo_filter:
+            rf_targets = [str(r).lower() for r in (repo_filter if isinstance(repo_filter, list) else [repo_filter])]
+            if cand_type in ["repository", "document"]:
+                if not cand_repo or cand_repo not in rf_targets:
+                    return False
+            elif cand_type == "email":
+                email_text = f"{cand.get('subject') or ''} {cand.get('snippet') or ''}".lower()
+                if not any(rf in email_text for rf in rf_targets):
+                    return False
+
+        # 1. Direct keyword match
+        if cand.get("keyword_match_val", 0.0) > 0.0:
+            if cand_type == "email" and (repo_filter or query_class == "Repository Question"):
+                email_text = f"{cand.get('subject') or ''} {cand.get('snippet') or ''}".lower()
+                if repo_filter:
+                    rf_targets = [str(r).lower() for r in (repo_filter if isinstance(repo_filter, list) else [repo_filter])]
+                    return any(rf in email_text for rf in rf_targets)
+                meaningful_terms = [t.lower() for t in query_terms if len(t) > 2]
+                return any(t in email_text for t in meaningful_terms) if meaningful_terms else False
+            return True
+
+        # 2. Repo filter match
+        if repo_filter and cand_repo:
+            if isinstance(repo_filter, list) and any(cand_repo == str(rf).lower() for rf in repo_filter):
+                return True
+            elif cand_repo == str(repo_filter).lower():
+                return True
+
+        # 3. Graph match
+        cand_file = (cand.get("file_name") or "").lower()
+        if graph_results:
+            for rel in graph_results:
+                r_lower = str(rel).lower()
+                if (cand_repo and cand_repo in r_lower) or (cand_file and cand_file in r_lower):
+                    return True
+
+        # 4. Email query exception
+        if query_class == "Email Question" and cand_type == "email":
+            return True
+
+        # 5. Semantic similarity threshold (>= 0.35)
+        sim = cand.get("semantic_similarity", 0.0)
+        if sim >= 0.35:
+            if cand_type == "email" and (repo_filter or query_class in ["Repository Question", "Technology Question"]):
+                pass
+            else:
+                return True
+
+        # 6. Term overlap in text
+        search_text = ""
+        if cand_type == "repository":
+            search_text = f"{cand.get('repo_name') or ''} {cand.get('description') or ''}".lower()
+        elif cand_type == "document":
+            search_text = f"{cand.get('file_name') or ''} {cand.get('content') or ''}".lower()
+        elif cand_type == "email":
+            search_text = f"{cand.get('subject') or ''} {cand.get('snippet') or ''}".lower()
+
+        meaningful_terms = [t.lower() for t in query_terms if len(t) > 2]
+        if meaningful_terms and any(term in search_text for term in meaningful_terms):
+            return True
+
+        return False
+
     def build_context(self, question: str, vector_results: list, keyword_results: list, graph_results: list, repo_filter = None, query_class: str = "General Knowledge Question") -> tuple:
         """
         Merge, deduplicate, score, and format context from vector, keyword, and graph sources.
         Returns (formatted_chunks, sources_list, repos_list, num_vector, num_keyword, num_graph, after_dedup_count)
         """
         query_lower = question.lower()
-        stop_words = {"a", "an", "the", "in", "of", "and", "or", "to", "for", "with", "is", "at", "on", "by", "what", "which", "does", "use", "how", "tell", "me", "about"}
+        stop_words = {
+            "a", "an", "the", "in", "of", "and", "or", "to", "for", "with", "is", "at", "on", "by",
+            "what", "which", "does", "use", "how", "tell", "me", "about",
+            "project", "projects", "repo", "repos", "repository", "repositories", "codebase",
+            "above", "mentioned", "previous", "that", "this", "it"
+        }
         query_terms = [t for t in query_lower.split() if t not in stop_words and len(t) > 1]
         if not query_terms:
             query_terms = [t for t in query_lower.split() if len(t) > 0]
@@ -168,13 +250,41 @@ class ContextBuilder:
                         candidates[key]["snippet"] = sem["chunk_text"]
                     candidates[key]["semantic_similarity"] = max(candidates[key]["semantic_similarity"], sem["score"])
 
-        # 3. Source Priority Checks (TASK 3)
-        # Check if any documentation exists (either document or repository)
+        # 3. Source Priority Checks
         has_documentation = any(cand["type"] in ["document", "repository"] for cand in candidates.values())
-        
         is_email_query = (query_class == "Email Question")
+
         if not is_email_query and has_documentation:
             candidates = {k: v for k, v in candidates.items() if v["type"] != "email"}
+        elif not is_email_query and repo_filter:
+            rf_targets = [str(r).lower() for r in (repo_filter if isinstance(repo_filter, list) else [repo_filter])]
+            candidates = {
+                k: v for k, v in candidates.items()
+                if v["type"] != "email" or any(rf in f"{v.get('subject', '')} {v.get('snippet', '')}".lower() for rf in rf_targets)
+            }
+        elif query_class == "Repository Question" and not has_documentation:
+            meaningful_terms = [t.lower() for t in query_terms if len(t) > 2]
+            candidates = {
+                k: v for k, v in candidates.items()
+                if v["type"] != "email" or (meaningful_terms and any(t in f"{v.get('subject', '')} {v.get('snippet', '')}".lower() for t in meaningful_terms))
+            }
+
+        # If repo_filter is specified, strictly exclude candidates not belonging to repo_filter
+        if repo_filter:
+            rf_targets = [str(r).lower() for r in (repo_filter if isinstance(repo_filter, list) else [repo_filter])]
+            filtered_candidates = {}
+            for k, v in candidates.items():
+                if v["type"] in ["repository", "document"]:
+                    rn = (v.get("repo_name") or "").lower()
+                    if rn in rf_targets:
+                        filtered_candidates[k] = v
+                elif v["type"] == "email":
+                    email_text = f"{v.get('subject', '')} {v.get('snippet', '')}".lower()
+                    if any(rf in email_text for rf in rf_targets):
+                        filtered_candidates[k] = v
+                else:
+                    filtered_candidates[k] = v
+            candidates = filtered_candidates
 
         # 4. Calculate Hybrid Score for each candidate using RankingEngine
         from core.ranking import RankingEngine
@@ -258,6 +368,10 @@ class ContextBuilder:
             if chunk_count >= self.max_chunks:
                 break
             
+            # Check semantic relevance: discard irrelevant chunks that lack evidence
+            if not self.is_candidate_relevant(cand, query_terms, limited_graph_results, query_class, repo_filter):
+                continue
+
             # Format and truncate single chunk
             if cand["type"] == "repository":
                 repo_name = cand["repo_name"]
@@ -302,7 +416,7 @@ class ContextBuilder:
             char_count += len(chunk_str) + 4
             chunk_count += 1
 
-        # Append limited graph results (max graph relationships)
+        # Append limited graph results (max graph relationships) only if relevant
         for rel_desc in limited_graph_results:
             chunk_str = f"Knowledge Graph Relationship: {rel_desc}"
             
@@ -323,8 +437,12 @@ class ContextBuilder:
             })
             char_count += len(chunk_str) + 4
 
-        sources = sorted(list(set(sources)))
-        repos = sorted(list(set(repos)))
+        if not formatted_chunks:
+            sources = []
+            repos = []
+        else:
+            sources = sorted(list(set(sources)))
+            repos = sorted(list(set(repos)))
 
         return formatted_chunks, sources, repos, num_vector_raw, num_keyword_raw, num_graph, after_dedup_count
 

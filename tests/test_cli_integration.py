@@ -43,7 +43,7 @@ def teardown_module(module):
             pass
 
 
-def run_cli(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
+def run_cli(*args: str, timeout: int = 30, env_overrides: dict | None = None) -> subprocess.CompletedProcess:
     """Run a CLI command via ``uv run`` and return the CompletedProcess."""
     cmd = [sys.executable, "-m", "cli.main", *args]
     env = {
@@ -52,10 +52,14 @@ def run_cli(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
         "PYTHONIOENCODING": "utf-8",
         "MEMORY_OS_DB_PATH": TEST_DB_PATH,
     }
+    if env_overrides:
+        env.update(env_overrides)
     return subprocess.run(
         cmd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         cwd=PROJECT_ROOT,
         env=env,
@@ -329,10 +333,63 @@ class TestPhase2SubcommandsExecution:
         assert result.returncode == 0
         assert "GRAPH RELATIONSHIPS FOR REPOSITORY: test-repo" in result.stdout
 
-    def test_backup_command(self):
-        result = run_cli("backup")
+    def test_backup_command(self, tmp_path):
+        from pathlib import Path
+        from infrastructure.workspace import ensure_workspace, get_profile_path, get_backups_path
+        from infrastructure.config import save_config, DEFAULTS
+        import zipfile
+
+        real_backups_dir = Path.home() / ".memory-os" / "backups"
+        real_before = set(real_backups_dir.glob("backup_*.zip")) if real_backups_dir.exists() else set()
+
+        prev_ws = os.environ.get("MEMORY_OS_WORKSPACE")
+        os.environ["MEMORY_OS_WORKSPACE"] = str(tmp_path)
+        try:
+            ensure_workspace("default")
+            cfg = dict(DEFAULTS)
+            cfg["groq"] = {"api_key": "gsk_test_dummy_999", "model": "llama-3.3-70b-versatile"}
+            cfg["composio"] = {"api_key": "comp_test_dummy_999", "user_id": "test-user"}
+            cfg["neo4j"] = {**DEFAULTS["neo4j"], "password": "dummy_neo_password"}
+            save_config(cfg)
+
+            profile_dir = get_profile_path("default")
+            (profile_dir / "note.txt").write_text("synthetic note", encoding="utf-8")
+            (profile_dir / "workspace.db").write_bytes(b"SQLite format 3\x00")
+            backups_dir = get_backups_path()
+        finally:
+            if prev_ws is None:
+                os.environ.pop("MEMORY_OS_WORKSPACE", None)
+            else:
+                os.environ["MEMORY_OS_WORKSPACE"] = prev_ws
+
+        result = run_cli(
+            "backup",
+            env_overrides={
+                "MEMORY_OS_WORKSPACE": str(tmp_path),
+                "MEMORY_OS_DB_PATH": str(profile_dir / "workspace.db"),
+            },
+        )
         assert result.returncode == 0
         assert "Backup created successfully" in result.stdout
+
+        # Prove real ~/.memory-os/backups was untouched
+        real_after = set(real_backups_dir.glob("backup_*.zip")) if real_backups_dir.exists() else set()
+        assert real_after == real_before
+
+        zips = list(backups_dir.glob("backup_default_*.zip"))
+        assert len(zips) == 1
+        with zipfile.ZipFile(zips[0], "r") as zf:
+            names = zf.namelist()
+            assert len(names) == len(set(names))
+            assert "metadata.json" in names
+            assert "config.toml" in names
+            assert "workspace.db" in names
+            assert "workspace/note.txt" in names
+            assert "workspace/workspace.db" not in names
+            toml_text = zf.read("config.toml").decode("utf-8")
+            assert "gsk_test_dummy_999" not in toml_text
+            assert "comp_test_dummy_999" not in toml_text
+            assert "dummy_neo_password" not in toml_text
 
     def test_migrate_command(self):
         result = run_cli("migrate")

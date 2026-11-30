@@ -21,7 +21,10 @@ def get_qdrant_client() -> QdrantClient:
         if url:
             _qdrant_client = QdrantClient(url=url, timeout=60.0)
         else:
-            path = os.getenv("MEMORY_OS_QDRANT_PATH", "qdrant_storage")
+            path = os.getenv("MEMORY_OS_QDRANT_PATH")
+            if not path:
+                from infrastructure.workspace import get_qdrant_path
+                path = str(get_qdrant_path())
             _qdrant_client = QdrantClient(path=path, timeout=60.0)
     return _qdrant_client
 
@@ -35,29 +38,37 @@ def close_qdrant_client():
             pass
         _qdrant_client = None
 
-def init_qdrant_collection(client: QdrantClient, force_recreate: bool = False):
+def init_qdrant_collection(client: QdrantClient, force_recreate: bool = False, vector_size: int | None = None):
+    target_dim = vector_size if vector_size is not None else Embedder().dimension()
     exists = False
+    dim = None
     try:
         collection_info = client.get_collection(COLLECTION_NAME)
         exists = True
-        
+
         config = collection_info.config.params.vectors
         if isinstance(config, dict):
             dim = config.get("size")
         else:
             dim = getattr(config, "size", None)
-            
-        if dim != 384 or force_recreate:
-            client.delete_collection(COLLECTION_NAME)
-            exists = False
     except (UnexpectedResponse, ValueError, Exception):
         exists = False
-        
+
+    if exists:
+        if force_recreate:
+            client.delete_collection(COLLECTION_NAME)
+            exists = False
+        elif dim is not None and dim != target_dim:
+            raise ValueError(
+                f"Qdrant collection '{COLLECTION_NAME}' has dimension {dim}, "
+                f"but active embedding model requires {target_dim}. Run 'memory-os sync --rebuild' to reindex."
+            )
+
     if not exists:
         client.create_collection(
             collection_name=COLLECTION_NAME,
             vectors_config=models.VectorParams(
-                size=384,
+                size=target_dim,
                 distance=models.Distance.COSINE
             )
         )
@@ -191,7 +202,9 @@ def run_reindexing(repo_names=None):
             logger.info("Uploading vectors to Qdrant...")
             upload_start = time.perf_counter()
             if repo_names is None:
-                init_qdrant_collection(client, force_recreate=True)
+                init_qdrant_collection(client, force_recreate=True, vector_size=embedder.dimension())
+            else:
+                init_qdrant_collection(client, force_recreate=False, vector_size=embedder.dimension())
             upload_chunks_to_qdrant(client, chunks, embeddings)
             upload_duration = time.perf_counter() - upload_start
             logger.info(f"Vector upload complete for {len(chunks)} vectors in {upload_duration:.2f}s")
@@ -216,6 +229,7 @@ def run_reindexing(repo_names=None):
 
 def get_vector_index_stats() -> dict:
     """Retrieve general metrics and configuration about the Qdrant vector index collection."""
+    model_name = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
     client = get_qdrant_client()
     try:
         collection_info = client.get_collection(COLLECTION_NAME)
@@ -230,16 +244,16 @@ def get_vector_index_stats() -> dict:
             "collection": COLLECTION_NAME,
             "dimension": dim,
             "vectors": vectors_count,
-            "embedding_model": "all-MiniLM-L6-v2",
+            "embedding_model": model_name,
             "exists": True
         }
     
     except Exception:
         return {
             "collection": COLLECTION_NAME,
-            "dimension": 384,
+            "dimension": Embedder().dimension(),
             "vectors": 0,
-            "embedding_model": "all-MiniLM-L6-v2",
+            "embedding_model": model_name,
             "exists": False
         }
 
@@ -327,7 +341,9 @@ def run_semantic_search(query: str, limit: int = 5, source_filter: str = None, r
             results.sort(key=lambda x: (-x["score"], x.get("repository_name") or ""))
             
         return results[:limit]
-    except Exception:
+    except Exception as e:
+        import logging
+        logging.getLogger("vector_store").warning(f"Semantic search failed: {e}")
         return []
 
 def compute_keyword_boost(item: dict, query: str) -> float:

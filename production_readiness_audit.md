@@ -1,5 +1,8 @@
 # Memory-OS: Complete Production-Readiness Audit & Verification Report
 
+> [!NOTE]
+> **Historical Snapshot (September 2026)**: For the current, validated audit, bug register, and fix log, see [AUDIT_REPORT.md](file:///c:/Users/HP/Desktop/machine%20learning/Memory-os/AUDIT_REPORT.md), [BUGS.md](file:///c:/Users/HP/Desktop/machine%20learning/Memory-os/BUGS.md), and [FIX_LOG.md](file:///c:/Users/HP/Desktop/machine%20learning/Memory-os/FIX_LOG.md). Note that earlier references below to `core/rag.py`, `core/graph_store.py`, `core/ingest.py`, `models/schemas.py`, and `cli/tui.py` correspond to `core/llm.py` + `core/chat.py`, `storage/graph.py`, `models/memory.py`, and `cli/tui/app.py`.
+
 **Audit Date:** September 2026  
 **Target Repository:** `anirudh-pedro/Memory-OS`  
 **Auditor:** Antigravity AI (Advanced Agentic Systems Engineer)  

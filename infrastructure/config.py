@@ -42,6 +42,7 @@ DEFAULTS = {
 }
 
 _config = None
+_managed_env_paths: dict[str, str] = {}
 
 
 def _get_config_path() -> Path:
@@ -92,6 +93,15 @@ def load_config(cli_overrides: dict | None = None) -> dict:
         with open(config_path, "rb") as f:
             toml_config = tomllib.load(f)
         config = _deep_merge(config, toml_config)
+
+    # Sync active_profile from ~/.memory-os/active_workspace if present
+    # so `workspace switch` and `load_config()` never disagree.
+    try:
+        from infrastructure.workspace import get_workspace_root, get_active_profile
+        if (get_workspace_root() / "active_workspace").exists():
+            config["active_profile"] = get_active_profile()
+    except Exception:
+        pass
 
     # Layer 1: CLI overrides (highest priority)
     if cli_overrides:
@@ -150,12 +160,22 @@ def _export_to_environ(config: dict):
     if not os.environ.get("QDRANT_PORT"):
         os.environ["QDRANT_PORT"] = str(qdrant.get("port", 6333))
 
-    # SQLite Database
-    workspace_root = os.path.expanduser(config.get("workspace", "~/.memory-os"))
+    # Workspace-scoped Storage Paths (SQLite, Qdrant, Neo4j)
+    workspace_root = os.path.expanduser(
+        os.getenv("MEMORY_OS_WORKSPACE") or config.get("workspace", "~/.memory-os")
+    )
     active_profile = config.get("active_profile", "default")
-    db_path = os.path.abspath(os.path.join(workspace_root, "workspaces", active_profile, "workspace.db"))
-    if "MEMORY_OS_DB_PATH" not in os.environ:
-        os.environ["MEMORY_OS_DB_PATH"] = db_path
+    profile_dir = os.path.join(workspace_root, "workspaces", active_profile)
+    managed_targets = {
+        "MEMORY_OS_DB_PATH": os.path.abspath(os.path.join(profile_dir, "workspace.db")),
+        "MEMORY_OS_QDRANT_PATH": os.path.abspath(os.path.join(profile_dir, "qdrant")),
+        "MEMORY_OS_NEO4J_PATH": os.path.abspath(os.path.join(profile_dir, "neo4j")),
+    }
+    for env_key, target_path in managed_targets.items():
+        current = os.environ.get(env_key)
+        if current is None or current == _managed_env_paths.get(env_key):
+            os.environ[env_key] = target_path
+        _managed_env_paths[env_key] = target_path
 
 
 def get_config() -> dict:
@@ -184,6 +204,29 @@ def secure_file_permissions(path: Path):
             os.chmod(path, 0o600)
     except Exception:
         pass
+
+
+def sanitize_toml_config(config_path: Path) -> str:
+    """Load a TOML config file and return its text with secret fields redacted."""
+    with open(config_path, "rb") as f:
+        cfg = tomllib.load(f)
+
+    secret_keys = ("api_key", "password", "token", "secret")
+    for section_val in cfg.values():
+        if isinstance(section_val, dict):
+            for k in list(section_val.keys()):
+                if any(s in k.lower() for s in secret_keys):
+                    section_val[k] = ""
+
+    lines = []
+    for k, v in cfg.items():
+        if isinstance(v, dict):
+            lines.append(f"\n[{k}]")
+            for subk, subv in v.items():
+                lines.append(f'{subk} = {_toml_value(subv)}')
+        else:
+            lines.append(f'{k} = {_toml_value(v)}')
+    return "\n".join(lines) + "\n"
 
 
 def save_config(config_dict: dict):

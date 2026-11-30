@@ -1,3 +1,5 @@
+import os
+import sys
 import base64
 from datetime import datetime
 from composio import Composio
@@ -9,6 +11,40 @@ from storage.db import (
     get_repository_document_count,
     get_repository_details
 )
+
+CORE_REPO_FILES = ["README.md", "package.json", "requirements.txt", "pyproject.toml", "docker-compose.yml", "Dockerfile"]
+IGNORED_DIRS = {"node_modules", ".git", "__pycache__", "dist", "build", ".venv", "venv", "target", ".next", "coverage"}
+ALLOWED_EXTENSIONS = {
+    ".md", ".txt", ".py", ".js", ".ts", ".tsx", ".jsx",
+    ".json", ".toml", ".yaml", ".yml", ".sql", ".sh",
+    ".go", ".rs", ".java", ".c", ".cpp", ".h", ".hpp",
+}
+SECRET_FILE_PATTERNS = (".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_ed25519", "credentials", "secrets")
+
+
+def is_indexable_repo_file(path: str, size: int | None = None, max_size: int | None = None) -> bool:
+    """Return True if a repository file path is safe and suitable for text indexing."""
+    if not path:
+        return False
+    if max_size is None:
+        max_size = int(os.getenv("GITHUB_MAX_FILE_SIZE", "100000"))
+    if size is not None and size > max_size:
+        return False
+
+    parts = path.replace("\\", "/").split("/")
+    if any(p in IGNORED_DIRS for p in parts[:-1]):
+        return False
+
+    basename = parts[-1]
+    lower_name = basename.lower()
+    if any(pat in lower_name for pat in SECRET_FILE_PATTERNS):
+        return False
+
+    if basename in CORE_REPO_FILES or path in CORE_REPO_FILES:
+        return True
+
+    _, ext = os.path.splitext(lower_name)
+    return ext in ALLOWED_EXTENSIONS
 
 def decode_github_content(content_str: str, encoding: str = "base64") -> str:
     if not content_str:
@@ -197,8 +233,32 @@ def sync_github():
             except Exception:
                 pass
 
-            # Fetch specific configuration files
-            files_to_check = ["README.md", "package.json", "requirements.txt", "pyproject.toml", "docker-compose.yml", "Dockerfile"]
+            # Discover repository files via git tree (bounded & filtered), falling back to core files
+            files_to_check = list(CORE_REPO_FILES)
+            max_files = int(os.getenv("GITHUB_MAX_FILES_PER_REPO", "25"))
+            try:
+                resp_tree = s.execute(
+                    tool_slug="github_get_a_tree",
+                    arguments={"owner": owner, "repo": repo_name, "tree_sha": default_branch, "recursive": "1"}
+                )
+                if resp_tree and not resp_tree.error and resp_tree.data:
+                    tree_data = resp_tree.data
+                    if isinstance(tree_data, dict) and isinstance(tree_data.get("response_data"), dict):
+                        tree_data = tree_data["response_data"]
+                    tree_items = tree_data.get("tree", []) if isinstance(tree_data, dict) else []
+                    discovered = []
+                    for item in tree_items:
+                        if not isinstance(item, dict) or item.get("type") != "blob":
+                            continue
+                        fpath = item.get("path", "")
+                        fsize = item.get("size")
+                        if is_indexable_repo_file(fpath, size=fsize) and fpath not in files_to_check:
+                            discovered.append(fpath)
+                    # Prioritize core files first, then discovered source/doc files up to max_files
+                    files_to_check = (files_to_check + discovered)[:max_files]
+            except Exception:
+                pass
+
             for file_path in files_to_check:
                 if file_path == "README.md" and readme_stored:
                     continue

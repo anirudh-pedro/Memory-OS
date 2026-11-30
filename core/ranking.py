@@ -66,7 +66,12 @@ class RankingEngine:
 
         # 5. Documentation Type Bonus
         doc_bonus_val = 0.0
-        if candidate_type == "document" and file_name:
+        # Strict memory grounding: Bonuses must not be awarded if candidate is completely unrelated
+        has_direct_relevance = (repo_match_val > 0.0 or graph_relevance_val > 0.0 or keyword_match_val > 0.0 or semantic_sim >= 0.35)
+        if not has_direct_relevance:
+            readme_bonus_val = 0.0
+            doc_bonus_val = 0.0
+        elif candidate_type == "document" and file_name:
             file_lower = file_name.lower()
             if "readme" in file_lower or "architecture" in file_lower or "design" in file_lower or file_lower.endswith(".md"):
                 doc_bonus_val = 1.0
@@ -87,7 +92,17 @@ class RankingEngine:
             4
         )
 
-        if is_repo_focused and candidate_type == "email":
-            final_score = round(final_score * 0.1, 4)
+        # Repository focus penalty / zero-out for unrelated emails
+        if (is_repo_focused or repo_filter) and candidate_type == "email":
+            rf_targets = []
+            if repo_filter:
+                rf_targets = [str(r).lower() for r in (repo_filter if isinstance(repo_filter, list) else [repo_filter])]
+            text_lower = (search_text or "").lower()
+            if rf_targets and not any(rf in text_lower for rf in rf_targets):
+                return 0.0
+            elif not rf_targets and not any(term in text_lower for term in (query_terms or []) if len(term) > 2):
+                return 0.0
+            else:
+                final_score = round(final_score * 0.1, 4)
 
         return final_score

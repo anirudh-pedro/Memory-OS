@@ -43,16 +43,27 @@ def execute(args):
         run_reindexing()
         GraphStore().clear_graph()
 
-    # Sync based on source selection
+    # Sync based on source selection and scope incremental reindexing
+    target_repo_names = None
     if source == "github":
         print("Syncing GitHub source...")
         sync_github()
+        if not rebuild:
+            from storage.db import get_all_repositories
+            target_repo_names = [
+                r["repo_name"] for r in get_all_repositories()
+                if r.get("repo_name") and r["repo_name"] != "Notion"
+            ]
     elif source == "gmail":
         print("Syncing Gmail source...")
         sync_gmail()
+        if not rebuild:
+            target_repo_names = ["__emails__"]
     elif source == "notion":
         print("Syncing Notion source...")
         sync_notion()
+        if not rebuild:
+            target_repo_names = ["Notion"]
     else:
         print("Syncing all sources (GitHub, Gmail, Notion)...")
         sync_github()
@@ -60,10 +71,10 @@ def execute(args):
         sync_notion()
 
     print("Running document chunking and vector reindexing...")
-    run_reindexing()
+    run_reindexing(repo_names=target_repo_names)
 
     print("Extracting and syncing knowledge graph relationships...")
-    GraphStore().extract_and_sync_graph()
+    GraphStore().extract_and_sync_graph(repo_names=target_repo_names)
 
     duration = time.perf_counter() - start_time
     print(f"\nSync complete. Total Duration: {duration:.2f}s")

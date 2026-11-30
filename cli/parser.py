@@ -68,6 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-logs", action="store_true",
         help="Include log files in the backup",
     )
+    backup_parser.add_argument(
+        "--include-secrets", action="store_true", default=False,
+        help="Include sensitive credentials (API keys, passwords) in backup archive",
+    )
 
     # ── export ────────────────────────────────────────────────
     export_parser = subparsers.add_parser(

@@ -2,6 +2,7 @@ import os
 import time
 import logging
 import threading
+from typing import Optional, Any, List, Dict
 from groq import Groq
 from storage.graph import GraphStore
 
@@ -39,18 +40,20 @@ def rotate_groq_key():
         _current_key_idx += 1
     logger.info("Rotated Groq API key.")
 
+DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
+
 VALID_GROQ_FALLBACK_MODELS = [
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
     "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
     "qwen/qwen3.8-27b",
-    "llama-3.3-70b-versatile",
-    "llama-3.1-8b-instant",
 ]
 
 
 def query_llm_with_retry(messages: list, model: str = None, max_retries: int = 3) -> str:
     if not model:
-        model = os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b"
+        model = os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
 
     # Respect user-configured model first, then try valid fallback models
     models_to_try = [model]
@@ -137,7 +140,7 @@ def inject_repository_summary_chunk(formatted_chunks: list, query_class: str) ->
         
     return formatted_chunks
 
-def prepare_rag_context(question: str) -> dict:
+def prepare_rag_context(question: str, repo_filter: Optional[Any] = None) -> dict:
     """Prepares retrieval context, prompt templates, and diagnostics for RAG pipelines."""
     import time
     import re
@@ -146,11 +149,11 @@ def prepare_rag_context(question: str) -> dict:
     from core.context_builder import ContextBuilder
 
     start_time = time.perf_counter()
-    detected_repo = detect_repo_in_query(question)
+    detected_repo = repo_filter or detect_repo_in_query(question)
     query_class = ContextBuilder.classify_query(question, detected_repo)
 
-    repo_filter = detected_repo
-    if query_class == "Technology Question":
+    effective_repo_filter = repo_filter or detected_repo
+    if not repo_filter and query_class == "Technology Question":
         known_techs = ["python", "javascript", "typescript", "react", "node", "express", "mongodb", "fastapi", "postgresql", "tailwind", "docker", "kafka", "redis", "plotly", "gemini", "groq", "next.js", "firebase", "sqlite", "neo4j", "qdrant", "composio", "langchain", "sentence-transformer", "sentence-transformers"]
         query_lower = question.lower()
         matched_techs = []
@@ -179,29 +182,34 @@ def prepare_rag_context(question: str) -> dict:
                 logger.error(f"Graph guided filtering query failed: {e}")
 
         if graph_repos:
-            repo_filter = list(set(graph_repos))
+            effective_repo_filter = list(set(graph_repos))
 
-    vector_results = run_semantic_search(question, limit=20, source_filter=None, raw_scores=True, repo_filter=repo_filter)
-    keyword_results = search_local_knowledge_ranked(question, repo_filter=repo_filter)
+    vector_results = run_semantic_search(question, limit=20, source_filter=None, raw_scores=True, repo_filter=effective_repo_filter)
+    keyword_results = search_local_knowledge_ranked(question, repo_filter=effective_repo_filter)
 
     graph = GraphStore()
     graph_results = graph.lookup_relationships(question)
 
     builder = ContextBuilder()
     formatted_chunks, sources, repos, num_vector, num_keyword, num_graph, after_dedup = builder.build_context(
-        question, vector_results, keyword_results, graph_results, repo_filter=repo_filter, query_class=query_class
+        question, vector_results, keyword_results, graph_results, repo_filter=effective_repo_filter, query_class=query_class
     )
     formatted_chunks = inject_repository_summary_chunk(formatted_chunks, query_class)
 
     system_prompt = (
-        "You are an assistant answering ONLY from the supplied retrieved context.\n\n"
-        "Never use external knowledge.\n\n"
-        "If the question specifies a repository, answer ONLY from chunks belonging to that repository.\n"
-        "Ignore unrelated repositories.\n\n"
-        "If the answer cannot be found in the supplied context, respond exactly:\n"
-        "\"I couldn't find that information in the indexed knowledge.\"\n\n"
-        "Do not invent information.\n\n"
-        "Mention technologies exactly as written.\n\n"
+        "You are Memory-OS, an assistant answering ONLY from the user's indexed memory (emails, repositories, documents, notes).\n\n"
+        "STRICT GROUNDING RULES:\n"
+        "1. Never use external general knowledge, definitions, or assumptions.\n"
+        "2. Answer ONLY using the facts explicitly stated in the retrieved context.\n"
+        "3. If the answer cannot be found in the supplied context, respond exactly:\n"
+        "\"I couldn't find this information in your memory.\"\n\n"
+        "4. If the retrieved context contains some related information, but lacks enough details to answer the question fully, respond:\n"
+        "\"I found some related information in your memory, but there isn't enough information to answer that fully.\"\n\n"
+        "5. If the question specifies a repository, answer ONLY from chunks belonging to that repository.\n"
+        "6. Mention technologies exactly as written.\n"
+        "7. Never infer reasons, decisions, or rationales from mere dependency listings, file names, or imports. For example, do NOT infer why a technology was chosen just because it is listed in requirements.txt, package.json, or build files. If the context does not explicitly state the decision rationale or reason, respond:\n"
+        "\"I found some related information in your memory, but there isn't enough information to answer that fully.\"\n\n"
+        "8. Cite ONLY sources that directly provide evidence for the answer. Never cite unrelated emails or documents.\n\n"
         "Return:\n"
         "Answer\n"
         "Sources\n"
@@ -261,11 +269,18 @@ def parse_rag_response(answer: str, fallback_sources: list, fallback_repos: list
     sources = fallback_sources
     repos = fallback_repos
 
-    if "i couldn't find that information" in answer.lower():
+    if "i couldn't find this information in your memory" in answer.lower():
+        answer = "I couldn't find this information in your memory."
+        confidence = 0.0
+        sources = []
+        repos = []
+    elif "i couldn't find that information in the indexed knowledge" in answer.lower():
         answer = "I couldn't find that information in the indexed knowledge."
         confidence = 0.0
         sources = []
         repos = []
+    elif "there isn't enough information to answer that fully" in answer.lower():
+        confidence = 0.5
     elif answer.lower().startswith("error communicating with groq:"):
         confidence = 0.0
         sources = []
@@ -317,10 +332,10 @@ def parse_rag_response(answer: str, fallback_sources: list, fallback_repos: list
     }
 
 
-def run_hybrid_rag(question: str) -> dict:
+def run_hybrid_rag(question: str, repo_filter: Optional[Any] = None) -> dict:
     import time
-    logger.info(f"Starting RAG pipeline for question: '{question}'")
-    ctx = prepare_rag_context(question)
+    logger.info(f"Starting RAG pipeline for question: '{question}' (repo_filter={repo_filter})")
+    ctx = prepare_rag_context(question, repo_filter=repo_filter)
 
     d = ctx["diagnostics"]
     repo_filter_str = str(d["repo_filter"]) if d["repo_filter"] else "None"
@@ -350,7 +365,7 @@ def run_hybrid_rag(question: str) -> dict:
         duration = time.perf_counter() - ctx["start_time"]
         print(f"Total RAG Pipeline Duration: {duration:.2f}s")
         return {
-            "answer": "I couldn't find that information in the indexed knowledge.",
+            "answer": "I couldn't find this information in your memory.",
             "sources": [],
             "repositories": [],
             "confidence": 0.0
@@ -375,7 +390,7 @@ def run_hybrid_rag(question: str) -> dict:
 
 def stream_llm_with_retry(messages: list, model: str = None, max_retries: int = 3):
     if not model:
-        model = os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b"
+        model = os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
 
     models_to_try = [model]
     for fb in VALID_GROQ_FALLBACK_MODELS:
@@ -432,10 +447,10 @@ def stream_llm_with_retry(messages: list, model: str = None, max_retries: int = 
 
 
 
-def run_hybrid_rag_stream(question: str):
+def run_hybrid_rag_stream(question: str, repo_filter: Optional[Any] = None):
     import time
-    logger.info(f"Starting streaming RAG pipeline for question: '{question}'")
-    ctx = prepare_rag_context(question)
+    logger.info(f"Starting streaming RAG pipeline for question: '{question}' (repo_filter={repo_filter})")
+    ctx = prepare_rag_context(question, repo_filter=repo_filter)
 
     yield {
         "type": "diagnostics",
@@ -445,11 +460,11 @@ def run_hybrid_rag_stream(question: str):
     if not ctx["merged_context"].strip():
         yield {
             "type": "token",
-            "content": "I couldn't find that information in the indexed knowledge."
+            "content": "I couldn't find this information in your memory."
         }
         yield {
             "type": "done",
-            "answer": "I couldn't find that information in the indexed knowledge.",
+            "answer": "I couldn't find this information in your memory.",
             "sources": [],
             "repositories": [],
             "confidence": 0.0

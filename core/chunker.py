@@ -76,12 +76,12 @@ def generate_and_save_chunks(repo_names=None):
 
     else:
         # Incremental sync for specific repositories or emails
+        emails = get_all_emails() if "__emails__" in repo_names else []
         with get_db_connection() as conn:
             cursor = conn.cursor()
             for r_name in repo_names:
                 if r_name == "__emails__":
                     cursor.execute("DELETE FROM document_chunks WHERE source_type = 'email'")
-                    emails = get_all_emails()
                     email_chunks = []
                     for email in emails:
                         email_text = f"Subject: {email['subject']}\nFrom: {email['sender']}\nDate: {email['received_at']}\nContent: {email['snippet']}"
@@ -95,7 +95,7 @@ def generate_and_save_chunks(repo_names=None):
                                 "chunk_index": idx,
                                 "created_at": created_at
                             })
-                    insert_document_chunks_batch(email_chunks)
+                    insert_document_chunks_batch(email_chunks, conn=conn)
                 else:
                     cursor.execute(
                         "DELETE FROM document_chunks WHERE repository_name = ? AND source_type IN ('document', 'repository_metadata')",
@@ -129,4 +129,4 @@ def generate_and_save_chunks(repo_names=None):
                                 "chunk_index": idx,
                                 "created_at": created_at
                             })
-                    insert_document_chunks_batch(repo_chunks)
+                    insert_document_chunks_batch(repo_chunks, conn=conn)

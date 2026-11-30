@@ -47,6 +47,13 @@ def execute(args):
         name = args.name
         try:
             set_active_profile(name)
+            try:
+                from infrastructure.config import _get_config_path, set_dotted, load_config
+                if _get_config_path().exists():
+                    set_dotted("active_profile", name)
+                load_config()
+            except Exception:
+                pass
             print(f"✓ Switched active workspace profile to '{name}'.")
         except Exception as e:
             print(f"❌ Failed to switch workspace profile: {e}")

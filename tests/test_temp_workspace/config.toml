@@ -1,5 +1,5 @@
-workspace = "~/.memory-os"
-active_profile = "default"
+workspace = "~/.test-os"
+active_profile = "work"
 
 [composio]
 api_key = ""
@@ -7,7 +7,7 @@ user_id = ""
 
 [groq]
 api_key = ""
-model = "llama-3.3-70b-versatile"
+model = "test-model"
 
 [neo4j]
 uri = "bolt://localhost:7687"
@@ -18,7 +18,7 @@ port_bolt = 7687
 
 [qdrant]
 url = "http://localhost:6333"
-port = 6333
+port = 9000
 
 [embeddings]
 model = "all-MiniLM-L6-v2"

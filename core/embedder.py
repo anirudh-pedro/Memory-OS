@@ -1,9 +1,11 @@
 
 import os
+from typing import Any
 
 
 class Embedder:
-    _model = None
+    _models: dict[str, Any] = {}
+    _model = None  # Kept for backward compatibility
 
     def __init__(self, model_name: str | None = None):
         if model_name:
@@ -13,21 +15,21 @@ class Embedder:
 
     @property
     def model(self):
-        if Embedder._model is None:
-            # Load SentenceTransformer model
+        if self.model_name not in Embedder._models:
             from sentence_transformers import SentenceTransformer
             try:
-                Embedder._model = SentenceTransformer(self.model_name)
+                loaded = SentenceTransformer(self.model_name)
             except Exception as e:
-                # If network fails or times out, try loading from local cache only
                 try:
-                    Embedder._model = SentenceTransformer(self.model_name, local_files_only=True)
+                    loaded = SentenceTransformer(self.model_name, local_files_only=True)
                 except Exception:
                     raise e
-        return Embedder._model
+            Embedder._models[self.model_name] = loaded
+            Embedder._model = loaded
+        return Embedder._models[self.model_name]
 
     def fit(self, documents=None):
-        # SentenceTransformer all-MiniLM-L6-v2 is pre-trained, so this is a no-op
+        # Pre-trained SentenceTransformer models require no fitting
         pass
 
     def embed_documents(self, texts: list) -> list:
@@ -40,8 +42,27 @@ class Embedder:
         embedding = self.model.encode(text, convert_to_numpy=True)
         return embedding.tolist()
 
+    _KNOWN_DIMENSIONS = {
+        "all-MiniLM-L6-v2": 384,
+        "paraphrase-MiniLM-L3-v2": 384,
+        "BAAI/bge-small-en-v1.5": 384,
+        "all-mpnet-base-v2": 768,
+        "BAAI/bge-base-en-v1.5": 768,
+        "BAAI/bge-large-en-v1.5": 1024,
+    }
+
     def dimension(self) -> int:
-        return 384
+        model = Embedder._models.get(self.model_name)
+        if model is not None:
+            if hasattr(model, "get_embedding_dimension"):
+                dim = model.get_embedding_dimension()
+                if dim:
+                    return int(dim)
+            if hasattr(model, "get_sentence_embedding_dimension"):
+                dim = model.get_sentence_embedding_dimension()
+                if dim:
+                    return int(dim)
+        return self._KNOWN_DIMENSIONS.get(self.model_name, 384)
 
     def version(self) -> str:
-        return "all-MiniLM-L6-v2-384"
+        return f"{self.model_name}-{self.dimension()}"

@@ -36,6 +36,7 @@ def execute(args):
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_file = backups_dir / f"backup_{active}_{timestamp}.zip"
+    tmp_backup_file = backups_dir / f".backup_{active}_{timestamp}.zip.tmp"
 
     print(f"Creating backup of active workspace profile '{active}'...")
     try:
@@ -48,13 +49,20 @@ def execute(args):
             "storage_size_bytes": get_workspace_size(active),
         }
 
-        with zipfile.ZipFile(backup_file, "w", zipfile.ZIP_DEFLATED) as zipf:
+        with zipfile.ZipFile(tmp_backup_file, "w", zipfile.ZIP_DEFLATED) as zipf:
             # Metadata
             zipf.writestr("metadata.json", json.dumps(metadata, indent=2))
 
-            # Configuration
+            # Configuration (sanitized by default unless --include-secrets is passed)
             if config_path.exists():
-                zipf.write(config_path, arcname="config.toml")
+                include_secrets = getattr(args, "include_secrets", False)
+                if include_secrets:
+                    zipf.write(config_path, arcname="config.toml")
+                    print("  ⚠️ Packed config.toml (including plaintext credentials)")
+                else:
+                    from infrastructure.config import sanitize_toml_config
+                    zipf.writestr("config.toml", sanitize_toml_config(config_path))
+                    print("  ✓ Packed config.toml (credentials sanitized for security)")
 
             # SQLite Database
             if db_path.exists():
@@ -76,12 +84,18 @@ def execute(args):
                         arcname = Path("neo4j") / file_path.relative_to(neo4j_path)
                         zipf.write(file_path, arcname=arcname)
 
-            # Workspace directory contents for legacy compatibility
+            # Remaining workspace files (excluding already-packed db/qdrant/neo4j)
             if profile_path.exists():
-                for root, _, files in os.walk(profile_path):
+                for root, dirs, files in os.walk(profile_path):
+                    rel_root = Path(root).relative_to(profile_path)
+                    if rel_root == Path("."):
+                        dirs[:] = [d for d in dirs if d not in ("qdrant", "neo4j")]
                     for f in files:
                         fp = Path(root) / f
-                        arcname = Path("workspace") / fp.relative_to(profile_path)
+                        rel_fp = fp.relative_to(profile_path)
+                        if rel_fp == Path("workspace.db"):
+                            continue
+                        arcname = Path("workspace") / rel_fp
                         zipf.write(fp, arcname=arcname)
 
             include_logs = getattr(args, "include_logs", False)
@@ -94,10 +108,19 @@ def execute(args):
                             arcname = Path("logs") / fp.relative_to(logs_path)
                             zipf.write(fp, arcname=arcname)
 
+        os.replace(tmp_backup_file, backup_file)
         print("──────────────────────────────────────────────────")
         print(f"🎉 Backup created successfully!")
         print(f"File: {backup_file.resolve()}")
         print("──────────────────────────────────────────────────")
-    except Exception as e:
-        print(f"❌ Backup failed: {e}")
+    except (Exception, KeyboardInterrupt) as e:
+        if tmp_backup_file.exists():
+            try:
+                tmp_backup_file.unlink()
+            except OSError:
+                pass
+        if isinstance(e, KeyboardInterrupt):
+            print("\n❌ Backup cancelled by user.")
+        else:
+            print(f"❌ Backup failed: {e}")
         sys.exit(1)

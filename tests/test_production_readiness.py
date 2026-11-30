@@ -365,6 +365,7 @@ def test_ask_llm_model_selection_and_no_destructive_remapping(tmp_path):
 
     with patch.dict(os.environ, {"MEMORY_OS_DB_PATH": str(db_file), "GROQ_MODEL": "openai/gpt-oss-120b"}), \
          patch("core.llm.get_groq_client_and_key", return_value=(mock_client, "fake-groq-key")), \
+         patch("core.vector_store.run_semantic_search", return_value=[]), \
          patch("core.vector_store.get_qdrant_client", side_effect=Exception("Qdrant offline")):
         
         result = run_hybrid_rag("Memory-OS")
@@ -422,6 +423,7 @@ def test_ask_llm_all_models_fail_returns_actionable_error_never_empty(tmp_path):
 
     with patch.dict(os.environ, {"MEMORY_OS_DB_PATH": str(db_file)}), \
          patch("core.llm.get_groq_client_and_key", return_value=(mock_client, "fake-groq-key")), \
+         patch("core.vector_store.run_semantic_search", return_value=[]), \
          patch("core.vector_store.get_qdrant_client", side_effect=Exception("Qdrant offline")):
         
         result = run_hybrid_rag("Memory-OS")

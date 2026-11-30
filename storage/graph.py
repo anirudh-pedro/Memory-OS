@@ -1,4 +1,5 @@
 import os
+import re
 import logging
 from neo4j import GraphDatabase
 from storage.db import (
@@ -9,11 +10,21 @@ from storage.db import (
     get_all_repositories,
     get_all_documents,
     get_all_emails,
-    get_connection
+    get_connection,
+    get_db_connection,
 )
 from storage.tech_detector import detect_tech_for_repo
 
 logger = logging.getLogger("graph_store")
+
+_CYPHER_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _validate_identifier(identifier: str, kind: str = "identifier") -> str:
+    """Validate Cypher node labels and relationship types to prevent Cypher injection."""
+    if not isinstance(identifier, str) or not _CYPHER_IDENT_RE.match(identifier):
+        raise ValueError(f"Invalid Cypher {kind}: {identifier!r}")
+    return identifier
 
 class GraphStore:
     _driver = None
@@ -82,6 +93,7 @@ class GraphStore:
 
     def insert_node(self, node_id: str, label: str, name: str):
         """Merge a new node with unique node_id and name into the graph database."""
+        label = _validate_identifier(label, "node label")
         if self.is_fallback:
             insert_fallback_node(node_id, label, name)
             return
@@ -92,6 +104,9 @@ class GraphStore:
 
     def insert_relationship(self, rel_id: str, source_id: str, source_label: str, target_id: str, target_label: str, rel_type: str):
         """Merge a new directed relationship of rel_type between source and target nodes."""
+        source_label = _validate_identifier(source_label, "source label")
+        target_label = _validate_identifier(target_label, "target label")
+        rel_type = _validate_identifier(rel_type, "relationship type")
         if self.is_fallback:
             insert_fallback_relationship(rel_id, source_id, target_id, rel_type)
             return
@@ -113,10 +128,12 @@ class GraphStore:
         if self.is_fallback:
             # First, find nodes in SQLite matching name
             conn = get_connection()
-            cursor = conn.cursor()
-            cursor.execute("SELECT id, label, name FROM graph_nodes WHERE LOWER(name) LIKE ?", (f"%{entity_lower}%",))
-            nodes = cursor.fetchall()
-            conn.close()
+            try:
+                cursor = conn.cursor()
+                cursor.execute("SELECT id, label, name FROM graph_nodes WHERE LOWER(name) LIKE ?", (f"%{entity_lower}%",))
+                nodes = cursor.fetchall()
+            finally:
+                conn.close()
 
             for node_id, label, name in nodes:
                 rels = get_fallback_relationships(node_id)
@@ -149,34 +166,37 @@ class GraphStore:
 
     def get_node_relationships(self, label: str, name: str) -> list:
         """Find relationships for a specific node by its label and name, case-insensitively."""
+        label = _validate_identifier(label, "node label")
         descriptions = []
         name_lower = name.lower()
 
         if self.is_fallback:
             conn = get_connection()
-            cursor = conn.cursor()
-            # Find the node matching label and name case-insensitively
-            cursor.execute(
-                "SELECT id, label, name FROM graph_nodes WHERE LOWER(label) = LOWER(?) AND LOWER(name) = LOWER(?)",
-                (label, name)
-            )
-            node = cursor.fetchone()
-            if not node:
-                # If exact name is not found, try containing it
+            try:
+                cursor = conn.cursor()
+                # Find the node matching label and name case-insensitively
                 cursor.execute(
-                    "SELECT id, label, name FROM graph_nodes WHERE LOWER(label) = LOWER(?) AND LOWER(name) LIKE ?",
-                    (label, f"%{name_lower}%")
+                    "SELECT id, label, name FROM graph_nodes WHERE LOWER(label) = LOWER(?) AND LOWER(name) = LOWER(?)",
+                    (label, name)
                 )
-                nodes = cursor.fetchall()
-            else:
-                nodes = [node]
-                
+                node = cursor.fetchone()
+                if not node:
+                    # If exact name is not found, try containing it
+                    cursor.execute(
+                        "SELECT id, label, name FROM graph_nodes WHERE LOWER(label) = LOWER(?) AND LOWER(name) LIKE ?",
+                        (label, f"%{name_lower}%")
+                    )
+                    nodes = cursor.fetchall()
+                else:
+                    nodes = [node]
+            finally:
+                conn.close()
+
             for node_id, n_lbl, n_nm in nodes:
                 rels = get_fallback_relationships(node_id)
                 for r in rels:
                     desc = f"{r['source_label']} '{r['source_name']}' {r['type']} {r['target_label']} '{r['target_name']}'"
                     descriptions.append(desc)
-            conn.close()
             return list(set(descriptions))
 
         # Query Neo4j
@@ -229,13 +249,10 @@ class GraphStore:
             for r_name in repo_names:
                 if r_name == "__emails__":
                     if self.is_fallback:
-                        from storage.db import get_connection
-                        conn = get_connection()
-                        cursor = conn.cursor()
-                        cursor.execute("DELETE FROM graph_relationships WHERE source_id LIKE 'Email:%' OR target_id LIKE 'Email:%' OR source_id LIKE 'User:%' OR target_id LIKE 'User:%'")
-                        cursor.execute("DELETE FROM graph_nodes WHERE label IN ('Email', 'User')")
-                        conn.commit()
-                        conn.close()
+                        with get_db_connection() as conn:
+                            cursor = conn.cursor()
+                            cursor.execute("DELETE FROM graph_relationships WHERE source_id LIKE 'Email:%' OR target_id LIKE 'Email:%' OR source_id LIKE 'User:%' OR target_id LIKE 'User:%'")
+                            cursor.execute("DELETE FROM graph_nodes WHERE label IN ('Email', 'User')")
                     else:
                         with self.driver.session() as session:
                             session.run("MATCH (e:Email) DETACH DELETE e")
@@ -244,19 +261,16 @@ class GraphStore:
                     repo_prefix = f"Document:{r_name}:"
                     repo_node_id = f"Repository:{r_name}"
                     if self.is_fallback:
-                        from storage.db import get_connection
-                        conn = get_connection()
-                        cursor = conn.cursor()
-                        cursor.execute(
-                            "DELETE FROM graph_relationships WHERE source_id = ? OR target_id = ? OR source_id LIKE ? OR target_id LIKE ?",
-                            (repo_node_id, repo_node_id, f"{repo_prefix}%", f"{repo_prefix}%")
-                        )
-                        cursor.execute(
-                            "DELETE FROM graph_nodes WHERE id = ? OR id LIKE ?",
-                            (repo_node_id, f"{repo_prefix}%")
-                        )
-                        conn.commit()
-                        conn.close()
+                        with get_db_connection() as conn:
+                            cursor = conn.cursor()
+                            cursor.execute(
+                                "DELETE FROM graph_relationships WHERE source_id = ? OR target_id = ? OR source_id LIKE ? OR target_id LIKE ?",
+                                (repo_node_id, repo_node_id, f"{repo_prefix}%", f"{repo_prefix}%")
+                            )
+                            cursor.execute(
+                                "DELETE FROM graph_nodes WHERE id = ? OR id LIKE ?",
+                                (repo_node_id, f"{repo_prefix}%")
+                            )
                     else:
                         with self.driver.session() as session:
                             session.run("MATCH (r:Repository {id: $repo_id}) DETACH DELETE r", repo_id=repo_node_id)
