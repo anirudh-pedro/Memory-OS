@@ -396,16 +396,7 @@ def classify_chat_intent(query: str, session: Optional[ConversationSession] = No
         diagnostics["detected_repo"] = detected_repo
         return ChatIntent.PERSONAL_MEMORY, diagnostics
 
-    # Check ContextBuilder query classification for personal memory domains
-    context_class = ContextBuilder.classify_query(clean_query, detected_repo)
-    if context_class in ["Technology Question", "Email Question", "Repository Question", "Documentation Question", "Cross Repository Question"]:
-        diagnostics["matched_rule"] = f"context_builder:{context_class}"
-        diagnostics["query_class"] = context_class
-        return ChatIntent.PERSONAL_MEMORY, diagnostics
-
-    # ---------------------------------------------------------
-    # 2. Check for Context-Dependent Project Follow-Ups or Conversational Follow-Ups
-    # ---------------------------------------------------------
+    # Check for Context-Dependent Project Follow-Ups before generic ContextBuilder rules
     resolved_q, rf_target, is_resolved, is_unresolvable = resolve_follow_up_query(clean_query, session)
     if is_resolved:
         diagnostics["matched_rule"] = "resolved_project_follow_up"
@@ -416,6 +407,17 @@ def classify_chat_intent(query: str, session: Optional[ConversationSession] = No
     elif is_unresolvable:
         diagnostics["matched_rule"] = "unresolvable_referent"
         return ChatIntent.OUT_OF_SCOPE, diagnostics
+
+    # Check ContextBuilder query classification for personal memory domains
+    context_class = ContextBuilder.classify_query(clean_query, detected_repo)
+    if context_class in ["Technology Question", "Email Question", "Repository Question", "Documentation Question", "Cross Repository Question"]:
+        diagnostics["matched_rule"] = f"context_builder:{context_class}"
+        diagnostics["query_class"] = context_class
+        return ChatIntent.PERSONAL_MEMORY, diagnostics
+
+    # ---------------------------------------------------------
+    # 2. Check for Conversational Follow-Ups
+    # ---------------------------------------------------------
 
     has_history = session is not None and session.has_history()
     if has_history:

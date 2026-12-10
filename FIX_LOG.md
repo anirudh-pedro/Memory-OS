@@ -26,6 +26,12 @@ Chronological record of all code remediations, bug fixes, regression tests, and 
 | **FIX-016** | MEM-016 | Remove duplicate `check_python` redefinition in `cli/tui/app.py` | `cli/tui/app.py` | Verified |
 | **FIX-017** | MEM-017 | Log warning on `run_semantic_search` Qdrant failures | `core/vector_store.py` | Verified |
 | **FIX-018** | MEM-018 | Update `AUDIT_REPORT.md`, `BUGS.md`, `FIX_LOG.md`, and `production_readiness_audit.md` | Docs | Verified |
+| **FIX-019** | MEM-019 | Replace deprecated Groq models with `openai/gpt-oss-120b` & cache unavailable models | `core/llm.py`, `infrastructure/config.py`, `cli/tui/app.py` | Verified |
+| **FIX-020** | MEM-020 | Validate genuinely empty workspace `init` flow and document fresh-install procedure | `tests/test_post_release_validation.py`, `AUDIT_REPORT.md` | Verified |
+| **FIX-021** | MEM-021 | Pre-check active OAuth connectors, 120s timeout, and distinguish connected/pending/failed | `cli/commands/init.py` | Verified |
+| **FIX-022** | MEM-022 | Detect singular & plural GitHub/project/repo queries in `ContextBuilder.classify_query` | `core/context_builder.py` | Verified |
+| **FIX-023** | MEM-023 | Preserve source relevance order, prevent comma-subject splitting, calibrate confidence | `core/context_builder.py`, `core/llm.py` | Verified |
+| **FIX-024** | MEM-024 | Mask `secret=True` defaults as `[configured]` in `init.get_input` | `cli/commands/init.py` | Verified |
 
 ---
 
@@ -33,6 +39,7 @@ Chronological record of all code remediations, bug fixes, regression tests, and 
 
 - **Focused Regression Suite**: `tests/test_audit_remediation.py` (14 tests covering `MEM-002`..`MEM-017`, malformed import preservation, and interrupted backup cleanup) — **14/14 passed**.
 - **Existing Baseline**: `pytest -q` — **186 passed** (includes `MEM-001` regression test).
-- **Full Post-Remediation Suite (`pytest -q`)**: **200 passed, 1 warning in 229.21s (0:03:49)** (exit code `0`).
+- **Post-Release Validation Suite (`tests/test_post_release_validation.py`)**: **10/10 passed** (`MEM-019`..`MEM-024`).
+- **Full Post-Release Suite (`pytest -q`)**: **210 passed in 58.79s** (exit code `0`).
 - **Package Build**: `pip wheel --no-deps .` built `cli_memory_os-0.1.19-py3-none-any.whl` (62 entries, `storage/schema.sql` included, no secrets bundled).
 - **CLI Smoke Test**: `python main.py --help` and `python main.py version` exited `0`.

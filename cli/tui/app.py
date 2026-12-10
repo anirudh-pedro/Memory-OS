@@ -722,7 +722,7 @@ class SettingsPanel(Container):
             f"SQLite DB Path:  {db_path}\n"
             f"Qdrant URL:      {cfg.get('qdrant', {}).get('url', 'http://localhost:6333')}\n"
             f"Neo4j Bolt URI:  {cfg.get('neo4j', {}).get('uri', 'bolt://localhost:7687')}\n"
-            f"Groq Model:      {cfg.get('groq', {}).get('model', 'llama-3.3-70b-versatile')}\n"
+            f"Groq Model:      {cfg.get('groq', {}).get('model', 'openai/gpt-oss-120b')}\n"
             f"Embedding Model: {cfg.get('embeddings', {}).get('model', 'all-MiniLM-L6-v2')}\n"
         )
         self.query_one("#settings_details", Static).update(Panel(details, border_style="#1F2937"))

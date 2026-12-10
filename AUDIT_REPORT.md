@@ -238,6 +238,14 @@ flowchart TD
 
 - **Baseline (`pytest -q`)**: `186 passed, 1 warning in 168.73s` (exit code `0`).
 - **Backup Timeout Root Cause & Fix**: `TestPhase2SubcommandsExecution.test_backup_command` previously omitted `MEMORY_OS_WORKSPACE`, causing it to compress the real `~/.memory-os` workspace (1,050.06 MB across 188 files) and exceed the 30s subprocess timeout. Isolated the test to `tmp_path` (`0.35s` backup runtime) and hardened `cli/commands/backup.py` with atomic `.zip.tmp` writes + `KeyboardInterrupt` cleanup and shared `sanitize_toml_config()`.
-- **Full Post-Remediation Suite (`pytest -q`)**: `200 passed, 1 warning in 229.21s (0:03:49)` (exit code `0`), including all 14 tests in [tests/test_audit_remediation.py](file:///c:/Users/HP/Desktop/machine%20learning/Memory-os/tests/test_audit_remediation.py) and the isolated `test_backup_command` regression test.
+- **Full Post-Release Validation Suite (`pytest -q`)**: `210 passed in 58.79s` (exit code `0`, 0 failures), including all 10 new tests in [tests/test_post_release_validation.py](file:///c:/Users/HP/Desktop/machine%20learning/Memory-os/tests/test_post_release_validation.py).
 - **Package Build & Smoke**: `pip wheel --no-deps .` built `cli_memory_os-0.1.19-py3-none-any.whl` (62 entries, `storage/schema.sql` present, no `.env`/`config.toml` bundled).
-- **Remediation Status**: All 18 tracked bugs (`MEM-001`..`MEM-018`) are fixed, verified, and documented in [BUGS.md](file:///c:/Users/HP/Desktop/machine%20learning/Memory-os/BUGS.md) and [FIX_LOG.md](file:///c:/Users/HP/Desktop/machine%20learning/Memory-os/FIX_LOG.md).
+- **Remediation Status**: All 24 tracked bugs (`MEM-001`..`MEM-024`) are fixed and verified across [BUGS.md](file:///c:/Users/HP/Desktop/machine%20learning/Memory-os/BUGS.md) and [FIX_LOG.md](file:///c:/Users/HP/Desktop/machine%20learning/Memory-os/FIX_LOG.md).
+- **Post-Release 0.1.20 Validation (`tests/test_post_release_validation.py`)**: `10 passed` covering live-verified Groq defaults (`openai/gpt-oss-120b`), empty-workspace `init` isolation, OAuth status states, GitHub/project query classification, comma-safe email citations & relevance order, and `[configured]` secret masking.
+
+### Verified Fresh-Install Procedure (Empty Workspace)
+1. Install package in a clean Python 3.12+ environment: `pip install cli-memory-os`
+2. Initialize an isolated workspace (or default `~/.memory-os`): `memory-os init`
+   - Confirms Python `>=3.12` and Docker daemon, creates `~/.memory-os/workspaces/default/`, starts Neo4j & Qdrant containers, initializes empty SQLite `workspace.db` (0 repos, 0 docs, 0 emails, 0 chunks), prompts for masked API keys (`[configured]` when pre-set), runs Composio OAuth with 120s timeout & active-state pre-check, and caches `all-MiniLM-L6-v2`.
+3. Verify empty state: `memory-os status` reports `Workspace is initialized but contains no indexed data.`
+4. Ingest & query: `memory-os sync` → `memory-os ask "..."` or `memory-os` (TUI).

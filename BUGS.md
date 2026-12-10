@@ -26,6 +26,12 @@ Persistent bug register tracking all validated issues, architectural defects, an
 | **MEM-016** | Duplicate `check_python` Definition in `cli/tui/app.py` | **Low** | Confirmed | Verified | `cli/tui/app.py` |
 | **MEM-017** | Silent Exception Handling & Error Observability Gaps | **Low** | Confirmed | Verified | `core/vector_store.py`, `core/chat.py`, `cli/tui/app.py` |
 | **MEM-018** | Stale & Misleading Audit/Architecture Documentation | **Low** | Confirmed | Verified | `AUDIT_REPORT.md`, `production_readiness_audit.md`, `BUGS.md`, `FIX_LOG.md` |
+| **MEM-019** | Obsolete Groq Default/Fallback Models (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`) | **High** | Confirmed | Verified | `core/llm.py`, `infrastructure/config.py`, `cli/tui/app.py` |
+| **MEM-020** | Unvalidated Clean Empty Workspace Initialization Path | **Medium** | Confirmed | Verified | `cli/commands/init.py`, `AUDIT_REPORT.md` |
+| **MEM-021** | OAuth Timeout & Ambiguous Connector Status in `init` | **Medium** | Confirmed | Verified | `cli/commands/init.py` |
+| **MEM-022** | Singular GitHub/Project Queries Classified as `General Knowledge Question` | **Medium** | Confirmed | Verified | `core/context_builder.py` |
+| **MEM-023** | Email Source Ordering, Comma-Subject Splitting & Confidence Calibration | **Medium** | Confirmed | Verified | `core/context_builder.py`, `core/llm.py` |
+| **MEM-024** | Plaintext API Key Echoed in `init` Default Prompt | **High** | Confirmed | Verified | `cli/commands/init.py` |
 
 ---
 

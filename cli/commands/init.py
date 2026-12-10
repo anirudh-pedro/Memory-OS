@@ -17,9 +17,12 @@ from core.embedder import Embedder
 
 
 def get_input(prompt: str, secret: bool = False, default: str = "") -> str:
-    """Prompt the user for input with an optional default value."""
+    """Prompt the user for input with an optional default value (masked when secret=True)."""
     import getpass
-    suffix = f" [{default}]" if default else ""
+    if secret and default:
+        suffix = " [configured]"
+    else:
+        suffix = f" [{default}]" if default else ""
     full_prompt = f"{prompt}{suffix}: "
     try:
         if secret and sys.stdin.isatty():
@@ -148,30 +151,54 @@ def execute(args):
     if setup_connectors == "y" and composio_api_key:
         try:
             from composio import Composio
+            from infrastructure.health import check_connector
             c = Composio(api_key=composio_api_key)
             session = c.create(user_id=composio_user_id)
-            
+            oauth_timeout = int(os.getenv("COMPOSIO_OAUTH_TIMEOUT", "120"))
+
+            active_slugs = set()
+            try:
+                toolkits_info = session.toolkits()
+                for tk in (getattr(toolkits_info, "items", None) or []):
+                    conn = getattr(tk, "connection", None)
+                    if conn and getattr(conn, "is_active", False):
+                        active_slugs.add(getattr(tk, "slug", ""))
+            except Exception:
+                pass
+
             toolkits_to_connect = [
                 ("github", "GitHub"),
                 ("gmail", "Gmail"),
                 ("notion", "Notion")
             ]
-            
+
             for slug, name in toolkits_to_connect:
+                if slug in active_slugs:
+                    print(f"  ✓ {name}: Already connected")
+                    continue
+
                 connect_this = get_input(f"Connect to {name}? (Y/n)", default="y").lower()
                 if connect_this == "y":
                     print(f"  Initiating OAuth for {name}...")
                     try:
                         req = session.authorize(slug)
                         print(f"  👉 Please open this URL in your browser to complete authentication:\n     {req.redirect_url}")
-                        print("  Waiting up to 30 seconds for completion...")
+                        print(f"  ⏳ Waiting up to {oauth_timeout}s for completion (pending)...")
                         try:
-                            req.wait_for_connection(timeout=30)
-                            print(f"  ✓ {name} connected successfully!")
-                        except Exception:
-                            print(f"  ⚠️ Connection verification timed out. You can connect it later or run 'memory-os doctor'.")
+                            req.wait_for_connection(timeout=oauth_timeout)
+                            print(f"  ✓ {name}: Connected")
+                        except Exception as wait_err:
+                            err_lower = str(wait_err).lower()
+                            is_timeout = isinstance(wait_err, TimeoutError) or "timeout" in err_lower or "timed out" in err_lower
+                            still_ok, _ = check_connector(slug)
+                            if still_ok:
+                                print(f"  ✓ {name}: Connected (verified)")
+                            elif is_timeout:
+                                print(f"  ⏳ {name}: Timed out / authorization pending. Complete login in browser and run 'memory-os doctor' to verify.")
+                            else:
+                                print(f"  ❌ {name}: Verification failed ({wait_err}). Run 'memory-os doctor' to diagnose.")
                     except Exception as err:
-                        print(f"  ⚠️ Failed to initiate connection for {name}: {err}")
+                        print(f"  ❌ {name}: Failed to initiate connection ({err})")
         except Exception as e:
             print(f"  ⚠️ Error setting up Composio session: {e}")
     else:

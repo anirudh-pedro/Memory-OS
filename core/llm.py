@@ -40,26 +40,40 @@ def rotate_groq_key():
         _current_key_idx += 1
     logger.info("Rotated Groq API key.")
 
-DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 
 VALID_GROQ_FALLBACK_MODELS = [
-    "llama-3.3-70b-versatile",
-    "llama-3.1-8b-instant",
     "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
     "qwen/qwen3.8-27b",
 ]
 
+_unavailable_models: set[str] = set()
+_unavailable_lock = threading.Lock()
+
+
+def _is_model_unavailable(model_name: str) -> bool:
+    with _unavailable_lock:
+        return model_name in _unavailable_models
+
+
+def _mark_model_unavailable(model_name: str) -> None:
+    with _unavailable_lock:
+        _unavailable_models.add(model_name)
+
+
+def _build_model_candidates(primary_model: str | None) -> list[str]:
+    model = primary_model or os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
+    candidates = [model]
+    for fb in VALID_GROQ_FALLBACK_MODELS:
+        if fb != model and fb not in candidates:
+            candidates.append(fb)
+    available = [m for m in candidates if not _is_model_unavailable(m)]
+    return available if available else list(VALID_GROQ_FALLBACK_MODELS)
+
 
 def query_llm_with_retry(messages: list, model: str = None, max_retries: int = 3) -> str:
-    if not model:
-        model = os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
-
-    # Respect user-configured model first, then try valid fallback models
-    models_to_try = [model]
-    for fb in VALID_GROQ_FALLBACK_MODELS:
-        if fb != model and fb not in models_to_try:
-            models_to_try.append(fb)
+    models_to_try = _build_model_candidates(model)
 
     last_error = None
 
@@ -88,13 +102,19 @@ def query_llm_with_retry(messages: list, model: str = None, max_retries: int = 3
                     time.sleep(1.0)
                     continue
 
-                is_model_error = "model" in err_str.lower() or "not found" in err_str.lower() or "404" in err_str
+                is_model_error = (
+                    "model_not_found" in err_str.lower()
+                    or "decommissioned" in err_str.lower()
+                    or "model" in err_str.lower()
+                    or "not found" in err_str.lower()
+                    or "404" in err_str
+                )
                 if is_model_error:
-                    # Model not found or unavailable; proceed to next fallback model
+                    _mark_model_unavailable(current_model)
                     next_model = models_to_try[m_idx + 1] if m_idx + 1 < len(models_to_try) else None
                     if next_model:
-                        print(f"[Warning] Model '{current_model}' failed ({e}). Trying fallback model '{next_model}'...")
-                        time.sleep(0.5)
+                        logger.warning(f"Model '{current_model}' unavailable ({e}). Falling back to '{next_model}'.")
+                        time.sleep(0.2)
                     break
 
                 # If not a model error and attempts remain, retry with key rotation
@@ -305,7 +325,23 @@ def parse_rag_response(answer: str, fallback_sources: list, fallback_repos: list
                     src_end = answer.find(repos_marker) if repos_marker in answer else len(answer)
                     srcs_str = answer[src_start:src_end].strip()
                     if srcs_str.lower() != "none" and srcs_str:
-                        parsed_sources = [s.strip() for s in srcs_str.split(",") if s.strip()]
+                        # Match known fallback_sources verbatim first so subjects with commas are never split
+                        remaining = srcs_str
+                        for fb_src in fallback_sources:
+                            if fb_src and fb_src.lower() in remaining.lower():
+                                parsed_sources.append(fb_src)
+                                idx_pos = remaining.lower().find(fb_src.lower())
+                                remaining = remaining[:idx_pos] + " " + remaining[idx_pos + len(fb_src):]
+                        # Parse any remaining items not matched verbatim
+                        leftover = remaining.strip(" ,;\n\t")
+                        if leftover:
+                            sep = "\n" if "\n" in leftover else (";" if ";" in leftover else ",")
+                            for part in leftover.split(sep):
+                                cleaned_part = part.strip(" -\t")
+                                if cleaned_part and cleaned_part not in parsed_sources:
+                                    parsed_sources.append(cleaned_part)
+                    if not parsed_sources:
+                        confidence = min(confidence, 0.7)
 
                 if repos_marker in answer:
                     rep_start = answer.find(repos_marker) + len(repos_marker)
@@ -320,9 +356,9 @@ def parse_rag_response(answer: str, fallback_sources: list, fallback_repos: list
         if parsed_answer:
             answer = parsed_answer
         if parsed_sources:
-            sources = sorted(list(set(parsed_sources)))
+            sources = list(dict.fromkeys(parsed_sources))
         if parsed_repos:
-            repos = sorted(list(set(parsed_repos)))
+            repos = list(dict.fromkeys(parsed_repos))
 
     return {
         "answer": answer,
@@ -389,13 +425,7 @@ def run_hybrid_rag(question: str, repo_filter: Optional[Any] = None) -> dict:
 
 
 def stream_llm_with_retry(messages: list, model: str = None, max_retries: int = 3):
-    if not model:
-        model = os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
-
-    models_to_try = [model]
-    for fb in VALID_GROQ_FALLBACK_MODELS:
-        if fb != model and fb not in models_to_try:
-            models_to_try.append(fb)
+    models_to_try = _build_model_candidates(model)
 
     last_error = None
 
@@ -429,12 +459,19 @@ def stream_llm_with_retry(messages: list, model: str = None, max_retries: int = 
                     time.sleep(1.0)
                     continue
 
-                is_model_error = "model" in err_str.lower() or "not found" in err_str.lower() or "404" in err_str
+                is_model_error = (
+                    "model_not_found" in err_str.lower()
+                    or "decommissioned" in err_str.lower()
+                    or "model" in err_str.lower()
+                    or "not found" in err_str.lower()
+                    or "404" in err_str
+                )
                 if is_model_error:
+                    _mark_model_unavailable(current_model)
                     next_model = models_to_try[m_idx + 1] if m_idx + 1 < len(models_to_try) else None
                     if next_model:
-                        print(f"[Warning] Streaming model '{current_model}' failed ({e}). Trying fallback model '{next_model}'...")
-                        time.sleep(0.5)
+                        logger.warning(f"Streaming model '{current_model}' unavailable ({e}). Falling back to '{next_model}'.")
+                        time.sleep(0.2)
                     break
 
                 if attempt < max_retries - 1:

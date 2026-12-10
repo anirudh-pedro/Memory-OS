@@ -49,10 +49,15 @@ class ContextBuilder:
         if any(dk in query_lower for dk in doc_keywords):
             return "Documentation Question"
 
-        # 5. Cross Repository Question
+        # 5. Cross Repository Question (plural / overview queries)
         cross_keywords = ["projects", "repositories", "repos", "cross repository", "multiple repositories", "across all", "all my"]
-        if any(k in query_lower for k in cross_keywords) and not repo_filter:
+        if any(re.search(r'\b' + re.escape(k) + r'\b', query_lower) for k in cross_keywords) and not repo_filter:
             return "Cross Repository Question"
+
+        # 6. Generic Repository / Project Question (singular project/repo/github intent)
+        repo_intent_keywords = ["project", "repository", "repo", "github", "codebase"]
+        if any(re.search(r'\b' + re.escape(k) + r'\b', query_lower) for k in repo_intent_keywords):
+            return "Repository Question"
 
         # Default
         return "General Knowledge Question"
@@ -441,8 +446,8 @@ class ContextBuilder:
             sources = []
             repos = []
         else:
-            sources = sorted(list(set(sources)))
-            repos = sorted(list(set(repos)))
+            sources = list(dict.fromkeys(sources))
+            repos = list(dict.fromkeys(repos))
 
         return formatted_chunks, sources, repos, num_vector_raw, num_keyword_raw, num_graph, after_dedup_count
 

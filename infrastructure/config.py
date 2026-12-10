@@ -23,7 +23,7 @@ DEFAULTS = {
     },
     "groq": {
         "api_key": "",
-        "model": "llama-3.3-70b-versatile",
+        "model": "openai/gpt-oss-120b",
     },
     "neo4j": {
         "uri": "bolt://localhost:7687",
