@@ -377,3 +377,37 @@ def test_interrupted_backup_leaves_no_partial_archive(tmp_path, monkeypatch):
     assert list(backups_dir.glob("*.zip")) == []
     assert list(backups_dir.glob("*.tmp")) == []
 
+
+def test_run_reindexing_empty_rebuild_clears_qdrant(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEMORY_OS_DB_PATH", str(tmp_path / "empty_rebuild.db"))
+    import storage.db as sdb
+    sdb.init_db()
+
+    from qdrant_client import QdrantClient
+    from qdrant_client.http import models as qmodels
+    import core.vector_store as vs
+
+    mem_client = QdrantClient(":memory:")
+    vs.init_qdrant_collection(mem_client, vector_size=384)
+    mem_client.upsert(
+        collection_name=vs.COLLECTION_NAME,
+        points=[qmodels.PointStruct(id=999, vector=[0.1] * 384, payload={"chunk_text": "stale"})],
+    )
+    assert mem_client.get_collection(vs.COLLECTION_NAME).points_count == 1
+
+    with patch("core.vector_store.get_qdrant_client", return_value=mem_client):
+        res = vs.run_reindexing(repo_names=None)
+    assert res["chunks"] == 0
+    assert mem_client.get_collection(vs.COLLECTION_NAME).points_count == 0
+
+
+def test_tech_detector_closes_connection_on_error():
+    from storage.tech_detector import detect_tech_for_repo
+    fake_conn = MagicMock()
+    fake_conn.cursor.return_value.execute.side_effect = sqlite3.OperationalError("boom")
+    with patch("storage.tech_detector.get_repository_details", return_value={"description": "x"}), \
+         patch("storage.tech_detector.get_connection", return_value=fake_conn):
+        with pytest.raises(sqlite3.OperationalError):
+            detect_tech_for_repo("demo")
+    fake_conn.close.assert_called_once()
+

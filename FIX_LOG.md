@@ -1,6 +1,6 @@
 # Memory-OS Fix Log (FIX_LOG.md)
 
-Chronological record of all code remediations, bug fixes, regression tests, and verification outcomes.
+Chronological record of **27 total verified bug remediations** (**24 original tracked bugs** `FIX-001`–`FIX-024` + **3 newly discovered bugs** `FIX-025`–`FIX-027`), regression tests, and verification outcomes.
 
 ---
 
@@ -19,7 +19,7 @@ Chronological record of all code remediations, bug fixes, regression tests, and 
 | **FIX-009** | MEM-009 | Notion `page_id` identity, UTC timestamp comparison, cursor pagination, skip archived | `connectors/notion.py` | Verified |
 | **FIX-010** | MEM-010 | Implement `rebuild=True` in TUI `SyncPanel.execute_sync` & wrap `ThreadPoolExecutor`s | `cli/tui/app.py` | Verified |
 | **FIX-011** | MEM-011 | Export `MEMORY_OS_QDRANT_PATH` & `MEMORY_OS_NEO4J_PATH` and use workspace path fallback | `infrastructure/config.py`, `core/vector_store.py` | Verified |
-| **FIX-012** | MEM-012 | Centralize `DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"` in `core/llm.py` | `core/llm.py` | Verified |
+| **FIX-012** | MEM-012 | Centralize `DEFAULT_GROQ_MODEL` in `core/llm.py` (later updated to `openai/gpt-oss-120b` in `FIX-019`) | `core/llm.py`, `infrastructure/config.py` | Verified |
 | **FIX-013** | MEM-013 | Bounded, secret-safe GitHub tree discovery (`is_indexable_repo_file`) | `connectors/github.py` | Verified |
 | **FIX-014** | MEM-014 | Unwrap nested `response_data` for Gmail `nextPageToken` pagination | `connectors/gmail.py` | Verified |
 | **FIX-015** | MEM-015 | Scope `run_reindexing` and `extract_and_sync_graph` by `--source` | `cli/commands/sync.py` | Verified |
@@ -32,14 +32,15 @@ Chronological record of all code remediations, bug fixes, regression tests, and 
 | **FIX-022** | MEM-022 | Detect singular & plural GitHub/project/repo queries in `ContextBuilder.classify_query` | `core/context_builder.py` | Verified |
 | **FIX-023** | MEM-023 | Preserve source relevance order, prevent comma-subject splitting, calibrate confidence | `core/context_builder.py`, `core/llm.py` | Verified |
 | **FIX-024** | MEM-024 | Mask `secret=True` defaults as `[configured]` in `init.get_input` | `cli/commands/init.py` | Verified |
+| **FIX-025** | MEM-025 | Clear Qdrant on empty full rebuild, return dynamic dimension, close `conn` in `finally` | `core/vector_store.py` | Verified |
+| **FIX-026** | MEM-026 | Scope `MEMORY_OS_DB_PATH` to `profile is None` in `get_db_path`; call `get_db_path()` in `status.py` | `infrastructure/workspace.py`, `cli/commands/status.py` | Verified |
+| **FIX-027** | MEM-027 | Wrap `get_connection()` in `try...finally: conn.close()` in `tech_detector`, `vector_store`, `llm` | `storage/tech_detector.py`, `core/vector_store.py`, `core/llm.py` | Verified |
 
 ---
 
-## Verification Details (2026-11-25)
+## Verification Details (2026-12-10)
 
-- **Focused Regression Suite**: `tests/test_audit_remediation.py` (14 tests covering `MEM-002`..`MEM-017`, malformed import preservation, and interrupted backup cleanup) — **14/14 passed**.
-- **Existing Baseline**: `pytest -q` — **186 passed** (includes `MEM-001` regression test).
-- **Post-Release Validation Suite (`tests/test_post_release_validation.py`)**: **10/10 passed** (`MEM-019`..`MEM-024`).
-- **Full Post-Release Suite (`pytest -q`)**: **210 passed in 58.79s** (exit code `0`).
-- **Package Build**: `pip wheel --no-deps .` built `cli_memory_os-0.1.19-py3-none-any.whl` (62 entries, `storage/schema.sql` included, no secrets bundled).
-- **CLI Smoke Test**: `python main.py --help` and `python main.py version` exited `0`.
+- **Focused Regression Suites**: `tests/test_audit_remediation.py` (16/16 passed), `tests/test_post_release_validation.py` (10/10 passed), and `tests/test_audit_closure.py` (6/6 passed).
+- **Full Verification Suite (`pytest -q`)**: **218 passed, 1 warning in 159.41s (0:02:39)** (exit code `0`).
+- **Package Build**: `pip wheel --no-deps .` built `cli_memory_os-0.1.20-py3-none-any.whl` (62 entries, `storage/schema.sql` included, no secrets bundled).
+- **CLI Smoke Test**: `python main.py --help` and `python main.py version` exited `0` (`Memory-OS 0.1.20`).

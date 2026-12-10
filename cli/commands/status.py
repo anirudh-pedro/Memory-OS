@@ -11,7 +11,7 @@ def execute(args):
     from infrastructure.workspace import get_active_profile, get_db_path
 
     active = get_active_profile()
-    db_file = get_db_path(active)
+    db_file = get_db_path()
 
     # If the workspace database doesn't exist, show not initialized
     if not db_file.exists():

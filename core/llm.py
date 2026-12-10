@@ -135,10 +135,12 @@ def inject_repository_summary_chunk(formatted_chunks: list, query_class: str) ->
     try:
         from storage.db import get_connection
         conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT repo_name, description, language FROM repositories")
-        all_repos = cursor.fetchall()
-        conn.close()
+        try:
+            cursor = conn.cursor()
+            cursor.execute("SELECT repo_name, description, language FROM repositories")
+            all_repos = cursor.fetchall()
+        finally:
+            conn.close()
         
         if all_repos:
             repo_list_lines = ["All Connected Repositories:"]

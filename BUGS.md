@@ -1,6 +1,6 @@
 # Memory-OS Bug Register (BUGS.md)
 
-Persistent bug register tracking all validated issues, architectural defects, and security/reliability flaws across the Memory-OS repository.
+Persistent bug register tracking **27 total verified bug records** (**24 original tracked bugs** `MEM-001`–`MEM-024` + **3 newly discovered bugs** `MEM-025`–`MEM-027`) across the Memory-OS repository.
 
 ---
 
@@ -32,6 +32,9 @@ Persistent bug register tracking all validated issues, architectural defects, an
 | **MEM-022** | Singular GitHub/Project Queries Classified as `General Knowledge Question` | **Medium** | Confirmed | Verified | `core/context_builder.py` |
 | **MEM-023** | Email Source Ordering, Comma-Subject Splitting & Confidence Calibration | **Medium** | Confirmed | Verified | `core/context_builder.py`, `core/llm.py` |
 | **MEM-024** | Plaintext API Key Echoed in `init` Default Prompt | **High** | Confirmed | Verified | `cli/commands/init.py` |
+| **MEM-025** | `run_reindexing` Skips Qdrant Clear on Empty Full Rebuild & Hardcodes 384 | **Medium** | Confirmed | Verified | `core/vector_store.py` |
+| **MEM-026** | `status` vs `get_db_path(profile)` Override Leak During Profile Switch | **High** | Confirmed | Verified | `infrastructure/workspace.py`, `cli/commands/status.py` |
+| **MEM-027** | Unclosed SQLite Connections on Error in `tech_detector`, `vector_store`, `llm` | **Low** | Confirmed | Verified | `storage/tech_detector.py`, `core/vector_store.py`, `core/llm.py` |
 
 ---
 
@@ -70,8 +73,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Dimension mismatch or unintended collection recreation.
 - **Proposed Solution**: Accept `vector_size: int | None = None` defaulting to `Embedder().dimension()`, and handle dimension mismatch safely.
 - **Regression Test**: Test `init_qdrant_collection` with custom vector sizes and model mismatch handling.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -89,8 +92,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Risk of mixing incompatible vector spaces.
 - **Proposed Solution**: Use `_models: dict[str, Any]` keyed by `self.model_name` and dynamic dimension/version methods.
 - **Regression Test**: Unit test with two distinct mocked model names and dimensions.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -108,8 +111,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Cypher injection risk in Neo4j mode.
 - **Proposed Solution**: Add `_validate_identifier()` and wrap all SQLite connections in `get_db_connection()` or `try...finally`.
 - **Regression Test**: Tests for invalid Cypher identifiers raising `ValueError` and SQLite connection cleanup on error.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -127,8 +130,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Plaintext API key/password leakage; potential symlink extraction risk.
 - **Proposed Solution**: Share TOML sanitization helper, deduplicate archive layout, add `--include-secrets` to `backup`, and add Zip Slip + symlink-safe `workspace/` extraction in `import_cmd.py`.
 - **Regression Test**: Round-trip backup/import test with dummy secrets and custom workspace files.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -146,8 +149,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: None directly (covered by MEM-002/MEM-003).
 - **Proposed Solution**: Implement dynamic dimension lookup preferring `get_embedding_dimension()`.
 - **Regression Test**: Unit test verifying `get_embedding_dimension()` is preferred without warnings.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -165,8 +168,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Blocks incremental indexing and risks partial state.
 - **Proposed Solution**: Allow `insert_document_chunks_batch(chunks, conn=None)` to reuse the active transaction connection.
 - **Regression Test**: Test `generate_and_save_chunks(repo_names=["demo"])` and `["__emails__"]` completes cleanly without lock errors.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -184,8 +187,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Cross-workspace data leakage / corruption.
 - **Proposed Solution**: Synchronize `active_workspace` and `config.toml` on switch, have `load_config()` honor `get_active_profile()`, and update exported workspace paths on profile change.
 - **Regression Test**: Test switching between two temp profiles and verifying DB/Qdrant/Neo4j paths isolate cleanly.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -203,8 +206,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Data loss / stale index.
 - **Proposed Solution**: Track `source = f"notion_page:{page_id}"`, disambiguate colliding titles, use UTC timestamps, skip archived/trashed pages, and paginate via `start_cursor`.
 - **Regression Test**: Tests for duplicate titles, UTC vs naive timestamps, pagination, incremental update, and archived pages.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -222,8 +225,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Stale/inconsistent index after rebuild.
 - **Proposed Solution**: Handle `if rebuild:` in `execute_sync` and wrap all `ThreadPoolExecutor` usages in `with` statements.
 - **Regression Test**: Test `SyncPanel.execute_sync(rebuild=True, ...)` clears DB/Qdrant/Graph and test executor cleanup.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -241,8 +244,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Workspace isolation breach if CWD `./qdrant_storage` is shared across profiles.
 - **Proposed Solution**: Export `MEMORY_OS_QDRANT_PATH` from `config.py` and resolve fallback path via `infrastructure.workspace.get_qdrant_path()` in `get_qdrant_client()`.
 - **Regression Test**: Tests for server mode, embedded workspace path mode, and workspace isolation.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -260,8 +263,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: None.
 - **Proposed Solution**: Centralize `DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"` and use it consistently in `core/llm.py` and `infrastructure/config.py`.
 - **Regression Test**: Tests verifying default model consistency and override precedence.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -279,8 +282,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Must exclude secrets (`.env`, `*.pem`, `*.key`) and binary/huge files.
 - **Proposed Solution**: Add safe tree discovery (`github_get_a_tree`) with extension allowlist, size limit, ignored dirs (`node_modules`, `.git`, `dist`), secret filename exclusion, and fallback to the 6 core files.
 - **Regression Test**: Unit tests for tree discovery, secret/binary/size filtering, and incremental skip.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -298,8 +301,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Missing email memory.
 - **Proposed Solution**: Unwrap `response_data` consistently for both `messages` and `nextPageToken` / `next_page_token`.
 - **Regression Test**: Tests for multi-page nested `response_data`, empty pages, and missing token.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -317,8 +320,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Unnecessary full-index churn.
 - **Proposed Solution**: Scope `repo_names` for `gmail` (`["__emails__"]`), `notion` (`["Notion"]`), and `github` (repo names from DB excluding `"Notion"`).
 - **Regression Test**: Test `sync --source gmail` only reindexes `["__emails__"]` and does not wipe GitHub/Notion chunks.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -336,8 +339,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: None.
 - **Proposed Solution**: Remove the redundant `check_python()` definition in `cli/tui/app.py`.
 - **Regression Test**: Verify `cli.tui.app.check_python is infrastructure.health.check_python`.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -355,8 +358,8 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: Masked operational failures.
 - **Proposed Solution**: Add structured `logger.warning`/`logger.error` logging (no secrets) in catch blocks and surface retrieval errors in diagnostics.
 - **Regression Test**: Verify logger receives warning when Qdrant search raises an exception.
-- **Current Status**: Open
-- **Verification Results**: Pending fix.
+- **Current Status**: Verified
+- **Verification Results**: Verified via regression test and full `pytest -q` suite.
 
 ---
 
@@ -374,5 +377,97 @@ Persistent bug register tracking all validated issues, architectural defects, an
 - **Security / Data-Integrity Impact**: False confidence in unpatched security/data-integrity issues.
 - **Proposed Solution**: Update `AUDIT_REPORT.md`, `BUGS.md`, `FIX_LOG.md`, and add an accuracy note / fix references in `production_readiness_audit.md`.
 - **Regression Test**: Verify all referenced file paths in `AUDIT_REPORT.md` and `BUGS.md` exist in the repository.
-- **Current Status**: Open
-- **Verification Results**: Pending final update.
+- **Current Status**: Verified
+- **Verification Results**: Verified across `AUDIT_REPORT.md`, `BUGS.md`, `FIX_LOG.md`, and `FINAL_VERIFICATION_REPORT.md`.
+
+---
+
+### MEM-019: Obsolete Groq Default/Fallback Models (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`)
+- **Unique ID**: `MEM-019`
+- **Title**: Obsolete Groq Default/Fallback Models (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`)
+- **Severity**: High
+- **Validation Status**: Confirmed (live `client.models.list()` confirmed both removed)
+- **Affected Files & Functions**: `core/llm.py` :: `DEFAULT_GROQ_MODEL`, `VALID_GROQ_FALLBACK_MODELS`, `_build_model_candidates`; `infrastructure/config.py` :: `DEFAULTS`; `cli/tui/app.py`
+- **Proposed Solution**: Set default to `"openai/gpt-oss-120b"` and cache unavailable models in `_unavailable_models`.
+- **Regression Test**: `tests/test_post_release_validation.py::test_llm_defaults_and_unavailable_model_fallback`
+- **Current Status**: Verified
+
+### MEM-020: Unvalidated Clean Empty Workspace Initialization Path
+- **Unique ID**: `MEM-020`
+- **Title**: Unvalidated Clean Empty Workspace Initialization Path
+- **Severity**: Medium
+- **Validation Status**: Confirmed
+- **Affected Files & Functions**: `cli/commands/init.py` :: `execute`, `AUDIT_REPORT.md`
+- **Proposed Solution**: Test `init` on a genuinely empty `tmp_path` workspace and document the fresh-install procedure.
+- **Regression Test**: `tests/test_post_release_validation.py::test_clean_empty_workspace_init_has_zero_preexisting_data`
+- **Current Status**: Verified
+
+### MEM-021: OAuth Timeout & Ambiguous Connector Status in `init`
+- **Unique ID**: `MEM-021`
+- **Title**: OAuth Timeout & Ambiguous Connector Status in `init`
+- **Severity**: Medium
+- **Validation Status**: Confirmed
+- **Affected Files & Functions**: `cli/commands/init.py` :: `execute` (Step 9)
+- **Proposed Solution**: Pre-check active connections, increase default timeout to 120s, re-check `check_connector()` on timeout, and distinguish connected/pending/timed-out/failed states.
+- **Regression Test**: `tests/test_post_release_validation.py::test_init_oauth_distinguishes_connected_timeout_and_failure`
+- **Current Status**: Verified
+
+### MEM-022: Singular GitHub/Project Queries Classified as `General Knowledge Question`
+- **Unique ID**: `MEM-022`
+- **Title**: Singular GitHub/Project Queries Classified as `General Knowledge Question`
+- **Severity**: Medium
+- **Validation Status**: Confirmed
+- **Affected Files & Functions**: `core/context_builder.py` :: `ContextBuilder.classify_query`, `core/chat.py` :: `classify_chat_intent`
+- **Proposed Solution**: Add generic singular/plural repo/project/GitHub detection after follow-up resolution.
+- **Regression Test**: `tests/test_post_release_validation.py::test_query_classification_github_project_variants`
+- **Current Status**: Verified
+
+### MEM-023: Email Source Ordering, Comma-Subject Splitting & Confidence Calibration
+- **Unique ID**: `MEM-023`
+- **Title**: Email Source Ordering, Comma-Subject Splitting & Confidence Calibration
+- **Severity**: Medium
+- **Validation Status**: Confirmed
+- **Affected Files & Functions**: `core/context_builder.py` :: `build_context`; `core/llm.py` :: `parse_rag_response`
+- **Proposed Solution**: Preserve relevance order via `dict.fromkeys()`, match `fallback_sources` verbatim before splitting, and calibrate confidence `<= 0.7` when no sources are cited.
+- **Regression Test**: `tests/test_post_release_validation.py::test_email_source_order_comma_subjects_and_confidence`
+- **Current Status**: Verified
+
+### MEM-024: Plaintext API Key Echoed in `init` Default Prompt
+- **Unique ID**: `MEM-024`
+- **Title**: Plaintext API Key Echoed in `init` Default Prompt
+- **Severity**: High
+- **Validation Status**: Confirmed
+- **Affected Files & Functions**: `cli/commands/init.py` :: `get_input`
+- **Proposed Solution**: Display `[configured]` instead of plaintext default when `secret=True`.
+- **Regression Test**: `tests/test_post_release_validation.py::test_init_get_input_masks_secret_default`
+- **Current Status**: Verified
+
+### MEM-025: `run_reindexing` Skips Qdrant Clear on Empty Full Rebuild & Hardcodes 384
+- **Unique ID**: `MEM-025`
+- **Title**: `run_reindexing` Skips Qdrant Clear on Empty Full Rebuild & Hardcodes 384
+- **Severity**: Medium
+- **Validation Status**: Confirmed
+- **Affected Files & Functions**: `core/vector_store.py` :: `run_reindexing`
+- **Proposed Solution**: Clear Qdrant collection on `repo_names=None` even when `chunks` is empty, return `Embedder().dimension()`, and wrap `conn` in `try...finally`.
+- **Regression Test**: `tests/test_audit_remediation.py::test_run_reindexing_empty_rebuild_clears_qdrant`
+- **Current Status**: Verified
+
+### MEM-026: `status` vs `get_db_path(profile)` Override Leak During Profile Switch
+- **Unique ID**: `MEM-026`
+- **Title**: `status` vs `get_db_path(profile)` Override Leak During Profile Switch
+- **Severity**: High
+- **Validation Status**: Confirmed (`test_export_import_flow` failed on Windows trying to unlink `default/workspace.db` during `test_exp_imp_p` import)
+- **Affected Files & Functions**: `infrastructure/workspace.py` :: `get_db_path`, `cli/commands/status.py` :: `execute`
+- **Proposed Solution**: Only apply `MEMORY_OS_DB_PATH` in `get_db_path(profile)` when `profile is None`, and call `get_db_path()` in `status.py`.
+- **Regression Test**: `tests/test_v1_features.py::TestExportImportSubsystem::test_export_import_flow` & `tests/test_cli_integration.py::TestStatusCommand`
+- **Current Status**: Verified
+
+### MEM-027: Unclosed SQLite Connections on Error in `tech_detector`, `vector_store`, `llm`
+- **Unique ID**: `MEM-027`
+- **Title**: Unclosed SQLite Connections on Error in `tech_detector`, `vector_store`, `llm`
+- **Severity**: Low
+- **Validation Status**: Confirmed
+- **Affected Files & Functions**: `storage/tech_detector.py` :: `detect_tech_for_repo`, `core/vector_store.py` :: `detect_repo_in_query`, `core/llm.py` :: `inject_repository_summary_chunk`
+- **Proposed Solution**: Wrap `get_connection()` calls in `try...finally: conn.close()`.
+- **Regression Test**: `tests/test_audit_remediation.py::test_tech_detector_closes_connection_on_error`
+- **Current Status**: Verified

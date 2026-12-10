@@ -66,12 +66,14 @@ def detect_tech_for_repo(repo_name: str) -> list:
         contents.append(details["description"])
     
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT content FROM repository_documents WHERE LOWER(repo_name) = LOWER(?)", (repo_name,))
-    for row in cursor.fetchall():
-        if row[0]:
-            contents.append(row[0])
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT content FROM repository_documents WHERE LOWER(repo_name) = LOWER(?)", (repo_name,))
+        for row in cursor.fetchall():
+            if row[0]:
+                contents.append(row[0])
+    finally:
+        conn.close()
     
     combined_text = "\n".join(contents)
     detected = detect_tech_in_text(combined_text)

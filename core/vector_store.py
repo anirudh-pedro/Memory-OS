@@ -150,38 +150,45 @@ def run_reindexing(repo_names=None):
         
         # Load only the updated chunks from SQLite
         conn = get_connection()
-        cursor = conn.cursor()
         chunks = []
-        for r_name in repo_names:
-            if r_name == "__emails__":
-                cursor.execute(
-                    "SELECT id, repository_name, document_name, source_type, chunk_text, chunk_index FROM document_chunks WHERE source_type = 'email'"
-                )
-            else:
-                cursor.execute(
-                    "SELECT id, repository_name, document_name, source_type, chunk_text, chunk_index FROM document_chunks WHERE repository_name = ?",
-                    (r_name,)
-                )
-            for row in cursor.fetchall():
-                chunks.append({
-                    "id": row[0],
-                    "repository_name": row[1],
-                    "document_name": row[2],
-                    "source_type": row[3],
-                    "chunk_text": row[4],
-                    "chunk_index": row[5]
-                })
-        conn.close()
-        
+        try:
+            cursor = conn.cursor()
+            for r_name in repo_names:
+                if r_name == "__emails__":
+                    cursor.execute(
+                        "SELECT id, repository_name, document_name, source_type, chunk_text, chunk_index FROM document_chunks WHERE source_type = 'email'"
+                    )
+                else:
+                    cursor.execute(
+                        "SELECT id, repository_name, document_name, source_type, chunk_text, chunk_index FROM document_chunks WHERE repository_name = ?",
+                        (r_name,)
+                    )
+                for row in cursor.fetchall():
+                    chunks.append({
+                        "id": row[0],
+                        "repository_name": row[1],
+                        "document_name": row[2],
+                        "source_type": row[3],
+                        "chunk_text": row[4],
+                        "chunk_index": row[5]
+                    })
+        finally:
+            conn.close()
+
     if not chunks:
-        # Return empty summary if no content
+        # On full rebuild with 0 chunks, ensure stale Qdrant collection is cleared
+        if repo_names is None and client is not None:
+            try:
+                init_qdrant_collection(client, force_recreate=True, vector_size=Embedder().dimension())
+            except Exception as e:
+                logger.warning(f"Could not clear Qdrant collection during empty rebuild: {e}")
         duration = time.perf_counter() - start_time
         logger.info(f"Reindexing process finished with 0 chunks in {duration:.2f}s")
         return {
             "documents": get_repository_document_count(),
             "chunks": 0,
             "collection": COLLECTION_NAME,
-            "dimension": 384,
+            "dimension": Embedder().dimension(),
             "vectors_uploaded": 0
         }
     
@@ -400,10 +407,12 @@ def detect_repo_in_query(query: str) -> str:
     import re
     from storage.db import get_connection
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT DISTINCT repo_name FROM repository_documents WHERE repo_name IS NOT NULL")
-    names = [row[0] for row in cursor.fetchall()]
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT DISTINCT repo_name FROM repository_documents WHERE repo_name IS NOT NULL")
+        names = [row[0] for row in cursor.fetchall()]
+    finally:
+        conn.close()
     
     query_lower = query.lower()
     # Sort by length descending to match longer names first (e.g. 'nextjs-ai-chatbot' before 'chatbot')

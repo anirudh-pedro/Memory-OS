@@ -110,7 +110,7 @@ def get_profile_path(name: str | None = None) -> Path:
 
 def get_db_path(profile: str | None = None) -> Path:
     """Return the SQLite database path for a workspace profile."""
-    if profile is None or profile == get_active_profile():
+    if profile is None:
         override = os.getenv("MEMORY_OS_DB_PATH")
         if override:
             return Path(override)
